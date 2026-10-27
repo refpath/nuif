@@ -38,6 +38,15 @@ test profiles. Research evidence lives in `research/`; Rust implementations in
   exception belongs in `nuif-ffi`, as defined in
   [the binding boundary](docs/SDK-AND-BINDINGS.md#c-c-swift-and-kotlin-decision).
 
+Use [semantic-change](.agents/skills/semantic-change/SKILL.md) for authored
+state/operation/editor behavior and
+[adapter-change](.agents/skills/adapter-change/SKILL.md) for format mapping,
+preservation and fidelity. Select [diagnose](.agents/skills/diagnose/SKILL.md)
+for observed failures and
+[conformance-proof](.agents/skills/conformance-proof/SKILL.md) for evidence lanes.
+Research-register retains prose/terminology review; specs and governance own
+normative semantics.
+
 ## Work and delivery
 
 - Inspect Git state before editing. Preserve unrelated changes and local
@@ -52,6 +61,13 @@ test profiles. Research evidence lives in `research/`; Rust implementations in
   specified in `CONTRIBUTING.md`. For documentation changes, use
   [the documentation checks](docs/PUBLISHING.md#local-commands). Select additional
   conformance checks for the affected mechanism rather than unrelated suites.
+  Guidance-only changes use YAML/name/implicit-selection, references and
+  tracking/ignore/discovery plus semantic routing review. Do not compile xtask,
+  install browsers/dependencies or start the editor solely for instructions.
+  Inspect selected xtask functions before running: aggregates include installs,
+  native builds, live/browser and user-scoped lifecycle effects. Before an
+  authorized heavy lane inspect disk/output paths; clean only its new disposable
+  outputs, preserving shared target/caches and retained evidence.
 - Report checks actually run, observed results and material limitations.
   Distinguish source declarations, planned work, local test evidence and
   independent review or reproduction. Text searches locate candidates for

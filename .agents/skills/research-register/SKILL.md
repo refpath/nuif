@@ -22,7 +22,12 @@ unverified without creating a separate report.
 2. Trace changed claims to their primary source locators, implementation or
    actual test results. Preserve the distinction between a source statement,
    repository interpretation, a proposed behavior and an observed result.
-   Narrow unsupported claims or identify the missing evidence.
+   Narrow unsupported claims or identify the missing evidence. Bind observed
+   results to exact profile, source/tool revision, fixture/seed, capabilities
+   and evaluation context. A declared profile, emitted report, internal
+   differential, hosted cross-platform reproduction and independent external
+   implementation are different evidence. Do not present a draft interchange
+   document or attractive editor result as a published standard or conformance.
 3. When prose concerns model identity, layout, rendering, operations, testing or
    the editor, read the relevant section of [terminology](references/terminology.md)
    and check the linked owner for the exact definition or profile boundary.
