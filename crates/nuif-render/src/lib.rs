@@ -17,7 +17,7 @@ use nuif_text::{
     outline_glyph, shape_hard_lines,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use thiserror::Error;
 use zeno::{Command as ZenoCommand, Fill, Format, Mask, PathBuilder, Point as ZenoPoint};
@@ -309,10 +309,14 @@ pub fn build_scene_with_resources<'a>(
             },
         });
     }
+    let suppressed = report_unrendered_visual(document, &mut scene);
     for (id, entity) in &document.entities {
         let Some(rect) = layout.boxes.get(id).copied() else {
             continue;
         };
+        if suppressed.contains(id) {
+            continue;
+        }
         for namespace in entity.extensions.0.keys() {
             scene.fidelity.push(RenderFidelity {
                 entity: Some(*id),
@@ -340,6 +344,51 @@ pub fn build_scene_with_resources<'a>(
         }
     }
     Ok(scene)
+}
+
+/// Visual properties (RFC 0016) other than visibility are not rendered by
+/// CPU profile 0 yet. Each non-default property is reported unsupported at
+/// its pointer and the entity's subtree emits nothing, so no output pretends
+/// the property is absent. Hidden subtrees have no layout box and emit
+/// nothing exactly.
+fn report_unrendered_visual(document: &Document, scene: &mut RenderScene) -> BTreeSet<EntityId> {
+    let mut suppressed = BTreeSet::new();
+    for (id, entity) in &document.entities {
+        let visual = &entity.authored.visual;
+        let properties = [
+            ("opacity", visual.opacity.to_bits() != 1.0_f64.to_bits()),
+            ("rotation", visual.rotation != 0.0),
+            ("corner_radius", !visual.corner_radius.is_zero()),
+            ("stroke", visual.stroke.is_some()),
+            ("clip_content", visual.clip_content),
+        ];
+        let mut unrendered = false;
+        for (property, present) in properties {
+            if present {
+                unrendered = true;
+                scene.fidelity.push(RenderFidelity {
+                    entity: Some(*id),
+                    pointer: format!("/entities/{id}/authored/visual/{property}"),
+                    status: Fidelity::Unsupported {
+                        reason: format!(
+                            "CPU profile 0 does not render visual {property} (RFC 0016)"
+                        ),
+                    },
+                });
+            }
+        }
+        if unrendered {
+            let mut pending = vec![*id];
+            while let Some(next) = pending.pop() {
+                if suppressed.insert(next)
+                    && let Some(item) = document.entities.get(&next)
+                {
+                    pending.extend(item.children.iter().copied());
+                }
+            }
+        }
+    }
+    suppressed
 }
 
 fn lower_entity_visual(

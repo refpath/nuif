@@ -754,6 +754,10 @@ fn validate_proposal(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per operation keeps the proposal policy auditable"
+)]
 fn validate_proposed_operation(
     operation: &Operation,
     document: &Document,
@@ -768,10 +772,21 @@ fn validate_proposed_operation(
                     "insert_with_extensions",
                 ));
             }
+            if !entity.authored.visual.visible && !policy.allow_remove {
+                return Err(ReconstructionError::ForbiddenOperation("insert_hidden"));
+            }
         }
         Operation::Remove { entity } => {
             if !policy.allow_remove || policy.protected_entities.contains(entity) {
                 return Err(ReconstructionError::ForbiddenOperation("remove"));
+            }
+        }
+        Operation::SetVisual { entity, value } => {
+            // Hiding observed evidence is equivalent to removing it.
+            if matches!(value, nuif_protocol::VisualValue::Visible(false))
+                && (!policy.allow_remove || policy.protected_entities.contains(entity))
+            {
+                return Err(ReconstructionError::ForbiddenOperation("hide"));
             }
         }
         Operation::Move { entity, .. } => {

@@ -5,6 +5,7 @@ const REGISTRY: &str = "docs/DIAGNOSTICS.md";
 const SOURCES: &[&str] = &[
     "crates/nuif-core/src/lib.rs",
     "crates/nuif-core/src/tokens.rs",
+    "crates/nuif-core/src/visual.rs",
     "crates/nuif-layout/src/lib.rs",
     "crates/nuif-testing/src/lib.rs",
 ];
@@ -22,6 +23,7 @@ const PREFIXES: &[&str] = &[
     "TRIAL_",
     "UNKNOWN_",
     "VALIDATION_",
+    "VISUAL_",
 ];
 
 pub fn audit() -> Result<(), String> {

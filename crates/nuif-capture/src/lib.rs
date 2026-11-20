@@ -699,6 +699,7 @@ fn browser_entity(
         image: None,
         responsive: Vec::new(),
         values: BTreeMap::new(),
+        visual: nuif_core::VisualProperties::default(),
     };
     entity.semantics = Semantics {
         role: node.accessible_role.clone(),

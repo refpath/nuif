@@ -2,9 +2,10 @@
 
 use nuif_codec::canonical_hash;
 use nuif_core::{
-    Asset, AssetId, Color, Document, Entity, EntityId, ExtensionDeclarations, Extensions,
-    GridPlacement, ImagePaint, LayoutStyle, OpaquePayload, Point, PropertyValue, Relation,
-    ResourceDigest, Severity, SizeIntent, TextContent, Token, TokenCollection, validate,
+    Asset, AssetId, Color, CornerRadii, Document, Entity, EntityId, ExtensionDeclarations,
+    Extensions, GridPlacement, ImagePaint, LayoutStyle, OpaquePayload, Point, PropertyValue,
+    Relation, ResourceDigest, Severity, SizeIntent, Stroke, TextContent, Token, TokenCollection,
+    VisualProperties, validate,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +75,11 @@ pub enum Operation {
         entity: EntityId,
         value: Option<ImagePaint>,
     },
+    /// Sets one visual property (RFC 0016).
+    SetVisual {
+        entity: EntityId,
+        value: VisualValue,
+    },
     SetAsset {
         asset: Asset,
     },
@@ -136,6 +142,51 @@ pub enum Operation {
         entities: Vec<Entity>,
         relations: Vec<Relation>,
     },
+}
+
+/// One visual property and its value (RFC 0016).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "property", content = "value")]
+pub enum VisualValue {
+    Visible(bool),
+    Opacity(f64),
+    Rotation(f64),
+    CornerRadius(CornerRadii),
+    Stroke(Option<Stroke>),
+    ClipContent(bool),
+}
+
+impl VisualValue {
+    /// Writes this value into `visual` and returns the previous value of the
+    /// same property.
+    #[must_use]
+    pub fn apply(self, visual: &mut VisualProperties) -> Self {
+        match self {
+            Self::Visible(value) => Self::Visible(std::mem::replace(&mut visual.visible, value)),
+            Self::Opacity(value) => Self::Opacity(std::mem::replace(&mut visual.opacity, value)),
+            Self::Rotation(value) => Self::Rotation(std::mem::replace(&mut visual.rotation, value)),
+            Self::CornerRadius(value) => {
+                Self::CornerRadius(std::mem::replace(&mut visual.corner_radius, value))
+            }
+            Self::Stroke(value) => Self::Stroke(std::mem::replace(&mut visual.stroke, value)),
+            Self::ClipContent(value) => {
+                Self::ClipContent(std::mem::replace(&mut visual.clip_content, value))
+            }
+        }
+    }
+
+    /// Stable property name used in pointers and collaboration keys.
+    #[must_use]
+    pub fn property(&self) -> &'static str {
+        match self {
+            Self::Visible(_) => "visible",
+            Self::Opacity(_) => "opacity",
+            Self::Rotation(_) => "rotation",
+            Self::CornerRadius(_) => "corner_radius",
+            Self::Stroke(_) => "stroke",
+            Self::ClipContent(_) => "clip_content",
+        }
+    }
 }
 
 impl Operation {
@@ -566,6 +617,17 @@ fn apply_operation(
             .map_or(Operation::RemoveToken { token: *token }, |previous| {
                 Operation::SetToken { token: previous }
             })),
+        Operation::SetVisual { entity, value } => {
+            let item = document
+                .entities
+                .get_mut(entity)
+                .ok_or(ApplyError::EntityMissing { entity: *entity })?;
+            let previous = value.apply(&mut item.authored.visual);
+            Ok(Operation::SetVisual {
+                entity: *entity,
+                value: previous,
+            })
+        }
         Operation::SetTokenCollection { collection } => Ok(document
             .token_collections
             .insert(collection.id, collection.clone())

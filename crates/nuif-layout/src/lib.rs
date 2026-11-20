@@ -150,9 +150,30 @@ pub fn evaluate(document: &Document, context: &EvaluationContext) -> LayoutSnaps
         height: context.viewport.height.max(0.0),
     };
     for root in &document.roots {
+        if is_hidden(document, *root) {
+            continue;
+        }
         layout_entity(document, *root, root_bounds, context, &mut snapshot, true);
     }
     snapshot
+}
+
+/// Hidden entities and their subtrees get no box and no flow slot (RFC 0016).
+fn is_hidden(document: &Document, id: EntityId) -> bool {
+    document
+        .entities
+        .get(&id)
+        .is_some_and(|entity| !entity.authored.visual.visible)
+}
+
+fn visible_children<'a>(
+    document: &'a Document,
+    entity: &'a Entity,
+) -> impl Iterator<Item = &'a EntityId> + 'a {
+    entity
+        .children
+        .iter()
+        .filter(move |child| !is_hidden(document, **child))
 }
 
 fn layout_entity(
@@ -524,7 +545,7 @@ fn layout_children(
                     }),
                 });
             }
-            for child in &entity.children {
+            for child in visible_children(document, entity) {
                 layout_entity(document, *child, content_bounds, context, snapshot, false);
             }
         }
@@ -572,7 +593,7 @@ fn layout_grid(
     let gap = entity.authored.layout.gap.max(0.0);
     let columns = resolve_grid_tracks(&entity.authored.layout.grid.columns, bounds.width, gap);
     let rows = resolve_grid_tracks(&entity.authored.layout.grid.rows, bounds.height, gap);
-    for child_id in &entity.children {
+    for child_id in visible_children(document, entity) {
         let (Some(child), Some(area)) = (document.entities.get(child_id), areas.get(child_id))
         else {
             continue;
@@ -710,12 +731,14 @@ fn layout_flow(
 ) {
     let is_row = resolved.direction == FlowDirection::Row;
     let available_main = if is_row { bounds.width } else { bounds.height };
-    let gap_count =
-        f64::from(u32::try_from(entity.children.len().saturating_sub(1)).unwrap_or(u32::MAX));
+    let gap_count = f64::from(
+        u32::try_from(visible_children(document, entity).count().saturating_sub(1))
+            .unwrap_or(u32::MAX),
+    );
     let gap_total = resolved.gap.max(0.0) * gap_count;
     let mut fixed_main = 0.0;
     let mut fill_count = 0_u32;
-    for child in &entity.children {
+    for child in visible_children(document, entity) {
         let Some(item) = document.entities.get(child) else {
             continue;
         };
@@ -746,7 +769,7 @@ fn layout_flow(
         ((available_main - fixed_main - gap_total).max(0.0)) / f64::from(fill_count)
     };
     let mut cursor = 0.0;
-    for child in &entity.children {
+    for child in visible_children(document, entity) {
         let Some(item) = document.entities.get(child) else {
             continue;
         };

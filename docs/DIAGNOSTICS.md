@@ -114,3 +114,10 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `UNKNOWN_NAMESPACE_INVALID` | error | extension | model validation | An unknown kind names an invalid extension namespace. |
 | `UNKNOWN_NAMESPACE_UNDECLARED` | error | extension | model validation | An unknown kind names a namespace absent from `extensions_used`. |
 | `VALIDATION_DIAGNOSTICS_TRUNCATED` | error | security | model validation | The validator reached its retained-diagnostic limit and stopped recording ordinary issues. |
+| `VISUAL_CORNER_RADIUS_KIND_INVALID` | error | visual | model validation | Corner radii are set on an ellipse, path or text entity (RFC 0016). |
+| `VISUAL_CORNER_RADIUS_NEGATIVE` | error | visual | model validation | A corner radius is negative (RFC 0016). |
+| `VISUAL_OPACITY_OUT_OF_RANGE` | error | visual | model validation | Opacity is outside the inclusive zero-to-one range (RFC 0016). |
+| `VISUAL_ROTATION_OUT_OF_RANGE` | error | visual | model validation | Rotation is outside the (-180, 180] degree range (RFC 0016). |
+| `VISUAL_STROKE_COLOR_OUT_OF_RANGE` | error | visual | model validation | A stroke colour channel is outside the inclusive zero-to-one range (RFC 0016). |
+| `VISUAL_STROKE_KIND_INVALID` | error | visual | model validation | A stroke is set on a text entity (RFC 0016). |
+| `VISUAL_STROKE_WIDTH_NEGATIVE` | error | visual | model validation | A stroke width is negative (RFC 0016). |

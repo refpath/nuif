@@ -309,6 +309,7 @@ fn property_entity(operation: &Operation) -> Option<EntityId> {
         | Operation::SetFill { entity, .. }
         | Operation::SetText { entity, .. }
         | Operation::SetImage { entity, .. }
+        | Operation::SetVisual { entity, .. }
         | Operation::SetValue { entity, .. }
         | Operation::RemoveValue { entity, .. }
         | Operation::SetExtension { entity, .. }

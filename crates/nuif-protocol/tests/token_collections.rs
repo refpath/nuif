@@ -312,7 +312,7 @@ fn envelope_versions_must_be_supported_and_minimal() {
     document.schema_version = 2;
     assert!(error_codes(&document).contains(&"MODEL_DOCUMENT_VERSION_NOT_MINIMAL".to_owned()));
 
-    document.schema_version = 3;
+    document.schema_version = nuif_core::MAX_DOCUMENT_SCHEMA_VERSION + 1;
     assert!(error_codes(&document).contains(&"MODEL_DOCUMENT_VERSION_UNSUPPORTED".to_owned()));
 
     let mut collections = base_document();

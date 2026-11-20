@@ -587,6 +587,9 @@ pub(crate) fn register_key(operation: &Operation) -> Result<RegisterKey, Collabo
         Operation::SetFill { entity, .. } => entity_key(*entity, "/authored/fill"),
         Operation::SetText { entity, .. } => entity_key(*entity, "/authored/text"),
         Operation::SetImage { entity, .. } => entity_key(*entity, "/authored/image"),
+        Operation::SetVisual { entity, value } => {
+            entity_key(*entity, &format!("/authored/visual/{}", value.property()))
+        }
         Operation::SetToken { token } => RegisterKey {
             target: RegisterTarget::Token { id: token.id },
             pointer: format!("/tokens/{}", token.id),
@@ -655,6 +658,7 @@ fn operation_name(operation: &Operation) -> &'static str {
         Operation::SetFill { .. } => "set_fill",
         Operation::SetText { .. } => "set_text",
         Operation::SetImage { .. } => "set_image",
+        Operation::SetVisual { .. } => "set_visual",
         Operation::SetAsset { .. } => "set_asset",
         Operation::RemoveAsset { .. } => "remove_asset",
         Operation::BindAssetResource { .. } => "bind_asset_resource",

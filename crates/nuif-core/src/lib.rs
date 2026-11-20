@@ -6,7 +6,9 @@ use std::fmt;
 use std::str::FromStr;
 
 mod tokens;
+mod visual;
 pub use tokens::*;
+pub use visual::*;
 
 /// Schema version of entity and asset records, and of document envelopes
 /// that need no later feature (RFC 0014).
@@ -364,6 +366,9 @@ pub struct AuthoredProperties {
     pub responsive: Vec<ResponsiveOverride>,
     #[serde(default)]
     pub values: BTreeMap<String, PropertyValue>,
+    /// Visual properties (RFC 0016, envelope version 3).
+    #[serde(default, skip_serializing_if = "VisualProperties::is_default")]
+    pub visual: VisualProperties,
 }
 
 impl Default for AuthoredProperties {
@@ -379,6 +384,7 @@ impl Default for AuthoredProperties {
             image: None,
             responsive: Vec::new(),
             values: BTreeMap::new(),
+            visual: VisualProperties::default(),
         }
     }
 }
@@ -606,6 +612,10 @@ pub fn resolve_grid_placements(
         let Some(child) = document.entities.get(child_id) else {
             continue;
         };
+        // Hidden children get no grid area (RFC 0016).
+        if !child.authored.visual.visible {
+            continue;
+        }
         let placement = child.authored.grid_placement;
         match (placement.column, placement.row) {
             (Some(column), Some(row)) => {
@@ -634,6 +644,9 @@ pub fn resolve_grid_placements(
         let Some(child) = document.entities.get(child_id) else {
             continue;
         };
+        if !child.authored.visual.visible {
+            continue;
+        }
         let placement = child.authored.grid_placement;
         let Some((area, next_cursor)) = find_grid_area(
             &occupied,
@@ -1592,6 +1605,7 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
     }
 
     for (key, entity) in &document.entities {
+        validate_visual(entity, &mut diagnostics);
         if *key != entity.id {
             diagnostics.push_capped(Diagnostic::error(
                 "MODEL_ENTITY_KEY_MISMATCH",

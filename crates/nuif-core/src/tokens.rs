@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Highest document envelope schema version this implementation reads (RFC 0014).
-pub const MAX_DOCUMENT_SCHEMA_VERSION: u32 = 2;
+pub const MAX_DOCUMENT_SCHEMA_VERSION: u32 = 3;
 
 /// First document envelope version that carries token collections or mode selections.
 pub const TOKEN_COLLECTIONS_SCHEMA_VERSION: u32 = 2;
@@ -132,7 +132,9 @@ pub fn literal_matches_type(token_type: TokenType, value: &PropertyValue) -> boo
 /// The lowest document envelope version able to represent `document` (RFC 0014).
 #[must_use]
 pub fn required_schema_version(document: &Document) -> u32 {
-    if document.token_collections.is_empty() && document.token_mode_selections.is_empty() {
+    if super::uses_visual_properties(document) {
+        super::VISUAL_PROPERTIES_SCHEMA_VERSION
+    } else if document.token_collections.is_empty() && document.token_mode_selections.is_empty() {
         super::CURRENT_SCHEMA_VERSION
     } else {
         TOKEN_COLLECTIONS_SCHEMA_VERSION
@@ -325,7 +327,7 @@ pub(super) fn validate_token_collections(document: &Document, diagnostics: &mut 
         diagnostics.push_capped(Diagnostic::error(
             "MODEL_DOCUMENT_VERSION_TOO_LOW",
             format!(
-                "document schema version {} cannot carry token collections or mode selections; version {required} is required",
+                "document schema version {} cannot carry its content; version {required} is required",
                 document.schema_version
             ),
             None,
