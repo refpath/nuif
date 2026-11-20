@@ -41,6 +41,8 @@ const ALL_STEPS: &[Step] = &[
     ("gate-react", gate_react),
     ("gate-svelte", gate_svelte),
     ("gate-figma", gate_figma),
+    ("gate-figcraft", gate_figcraft),
+    ("gate-css-tokens", gate_css_tokens),
     ("gate-canva", gate_canva),
     ("gate-behavior", gate_behavior),
     ("gate-g", gate_g),

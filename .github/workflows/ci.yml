@@ -702,3 +702,28 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
+
+  figcraft-native:
+    name: FigCraft native variables trial
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+      - name: Install the pinned figcraft-cli release and run the native trial
+        run: |
+          NUIF_FIGCRAFT_CLI="$(tools/figcraft/install-figcraft-cli.sh)"
+          export NUIF_FIGCRAFT_CLI
+          cargo xtask gate-figcraft
+      - name: Upload FigCraft trial evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: figcraft-variables-trial-report
+          if-no-files-found: error
+          path: target/figcraft-variables-trial/figcraft-variables-trial-report.json

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": "0.18.1",
+  "platform": "macos-universal",
+  "asset": "figcraft-cli-0.18.1-macos-universal.zip",
+  "url": "https://github.com/storytold/figcraft/releases/download/v0.18.1/figcraft-cli-0.18.1-macos-universal.zip",
+  "sha256": "87efbca334e0925fce328ede159faef2df781b2a167d573888044127bfd4b0de",
+  "binary": "figcraft-cli-0.18.1-macos-universal/figcraft-cli",
+  "signed_sums": {
+    "file": "SHA256SUMS.txt",
+    "signing_key_fingerprint": "2B76741B414AAD6CD33E631213A005C0B9D7C3ED",
+    "checked_at": "2026-11-20"
+  }
+}
