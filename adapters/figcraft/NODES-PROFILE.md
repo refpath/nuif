@@ -139,6 +139,30 @@ components.
 Instance-swap values are written as host component ids. Slot properties are
 not mapped yet.
 
+## Variable bindings
+
+With a `variable.list` snapshot (`VariablesContext`, `--variables` with
+`--variables-correspondence` and `--options`), the document carries the
+variables' tokens and collections, and a layer's `boundVariables` become
+token bindings (RFC 0019): `fill` (text colour on text), `stroke`,
+`strokeWeight`, `cornerRadius`, `visible`, `gap`, `paddingHorizontal`,
+`paddingVertical` and per-side paddings, `width`, `height`, and on text
+`fontSize`, `lineHeight`, `letterSpacing` and `characters`. Explicit variable
+modes, which `node.get` does not report, come from the saved file's
+`var_modes` and become mode selections. A binding NUIF cannot map (an
+unknown field, opacity, which FigCraft expresses in percent, an unmapped
+variable) or whose host value differs from its token's value in the layer's
+modes is kept in the `org.figcraft.bindings` extension; the latter is
+reported `approximated`. Instances whose bindings differ from their main
+component, and sets whose variants bind differently, stay opaque.
+
+Plans write a changed binding with `variable.bind` after the literal, and
+bind again every binding that a literal write would detach (for example the
+horizontal padding when the top padding changes); paired paddings bound to
+one variable use `paddingHorizontal`/`paddingVertical`. Plans refuse
+documents whose tokens differ from the host's variables (plan and apply the
+variables first) and changes to variable modes.
+
 ## Opaque layers
 
 An opaque layer stays in FigCraft. Its `Unknown` payload is a SHA-256
@@ -212,6 +236,12 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   letter spacing, centre alignment, colour) with a new wrapping caption, each
   followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
   passed on 2026-11-20.
+- Binding tests: a captured themed card, text and a swatch in a Dark frame
+  import with independent token bindings and the swatch's dark value through
+  the saved file's mode; without the mode the swatch's binding is kept as an
+  extension; rebinding, unbinding, a rewritten padding and a bound creation
+  plan the expected steps and re-import equal; token and mode changes are
+  refused. The native trial runs the same scenario.
 - Swap tests: a captured card whose nested badge follows an instance-swap
   property imports with a component parameter, a binding and a swapped
   instance whose expansion uses the other component; swapping back is one

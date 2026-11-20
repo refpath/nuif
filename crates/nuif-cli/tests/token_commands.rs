@@ -179,6 +179,24 @@ fn css_tokens_and_figcraft_commands_compose() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("FIGCRAFT_SAVED_INVALID"));
 
+    // Variable bindings resolve through a variable.list snapshot.
+    let fixtures = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../adapters/figcraft/fixtures/"
+    );
+    ok(&[
+        "figcraft",
+        "nodes-import",
+        "--snapshot",
+        &format!("{fixtures}nodes-bound.json"),
+        "--variables",
+        &format!("{fixtures}variables-bound.json"),
+        "--output",
+        &path(dir, "bound.nuif.json"),
+    ]);
+    let bound = fs::read_to_string(dir.join("bound.nuif.json")).unwrap();
+    assert!(bound.contains("\"token_bindings\""));
+
     let refused = nuif(&[
         "figcraft",
         "plan",

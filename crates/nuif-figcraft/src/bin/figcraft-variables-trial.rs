@@ -321,7 +321,9 @@ fn trial(host: &Host) -> Result<Value, String> {
     let components = components(host)?;
     let sets = sets(host)?;
     let swaps = swaps(host)?;
+    let bindings = bindings(host)?;
     let passed = layers["passed"] == json!(true)
+        && bindings["passed"] == json!(true)
         && swaps["passed"] == json!(true)
         && components["passed"] == json!(true)
         && sets["passed"] == json!(true)
@@ -351,6 +353,7 @@ fn trial(host: &Host) -> Result<Value, String> {
         "components": components,
         "sets": sets,
         "swaps": swaps,
+        "bindings": bindings,
         "passed": passed,
     }))
 }
@@ -1382,6 +1385,229 @@ fn swaps(host: &Host) -> Result<Value, String> {
         "swap_steps": swap.steps.len(),
         "swap_ok": swap_ok,
         "passed": identity_ok && swap_ok,
+    }))
+}
+
+/// Variable-binding scenario (RFC 0019): a themed card bound to colour and
+/// number variables and a swatch in a frame with an explicit Dark mode,
+/// imported with the saved file's modes; the card's fill is rebound and its
+/// top padding rewritten (rebinding its horizontal padding), and a bound
+/// rectangle is created; then re-read equal with an empty plan.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the binding scenario steps share host state"
+)]
+fn bindings(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("bindings.figcraft");
+    let script = vec![
+        command(
+            "variable.createCollection",
+            json!({"name": "Theme", "modes": ["Light", "Dark"]}),
+        ),
+        command(
+            "variable.create",
+            json!({"collection": {"$step": 0}, "name": "surface", "type": "color", "values": {"Light": "#FFFFFF", "Dark": "#171717"}}),
+        ),
+        command(
+            "variable.create",
+            json!({"collection": {"$step": 0}, "name": "ink", "type": "color", "values": {"Light": "#111111", "Dark": "#EEEEEE"}}),
+        ),
+        command(
+            "variable.create",
+            json!({"collection": {"$step": 0}, "name": "space", "type": "number", "value": 8}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Card", "width": 160, "height": 60, "props": {"layout": "vertical", "sizingV": "hug"}}),
+        ),
+        command(
+            "variable.bind",
+            json!({"ids": [{"$step": 4}], "field": "fill", "variable": {"$step": 1}}),
+        ),
+        command(
+            "variable.bind",
+            json!({"ids": [{"$step": 4}], "field": "paddingHorizontal", "variable": {"$step": 3}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Dark", "x": 200, "width": 100, "height": 60}),
+        ),
+        command(
+            "variable.setMode",
+            json!({"ids": [{"$step": 7}], "collection": {"$step": 0}, "mode": "Dark"}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "rectangle", "name": "Swatch", "parent": {"$step": 7}, "width": 20, "height": 20}),
+        ),
+        command(
+            "variable.bind",
+            json!({"ids": [{"$step": 9}], "field": "fill", "variable": {"$step": 1}}),
+        ),
+    ];
+    let built = host.run("bindings-build.json", &script, None, &file)?;
+    let ids: Vec<Value> = [4, 7]
+        .iter()
+        .map(|step| built[*step]["result"]["id"].clone())
+        .collect();
+    let read = |name: &str, extra: &[Value]| -> Result<(NodeSnapshot, VariablesSnapshot), String> {
+        let mut steps: Vec<CommandStep> = ids
+            .iter()
+            .chain(extra)
+            .map(|id| command("node.get", json!({"id": id})))
+            .collect();
+        steps.push(command("variable.list", json!({})));
+        let lines = host.run(name, &steps, Some(&file), &file)?;
+        let (last, nodes) = lines.split_last().ok_or("no lines")?;
+        Ok((node_snapshot(nodes), snapshot_from(last)?))
+    };
+    let saved = || -> Result<nuif_figcraft::SavedSupplement, String> {
+        let bytes = std::fs::read(&file).map_err(|e| error(&e))?;
+        read_saved_supplement(&bytes).map_err(|e| error(&e))
+    };
+    let context_for = |variables: &VariablesSnapshot,
+                       correspondence: &VariablesCorrespondence|
+     -> Result<nuif_figcraft::VariablesContext, String> {
+        let imported = import_snapshot_with(variables, correspondence, &HostOptions::default())
+            .map_err(|e| error(&e))?;
+        Ok(nuif_figcraft::VariablesContext {
+            tokens: imported.document,
+            correspondence: imported.correspondence,
+        })
+    };
+    let options = HostOptions::default();
+    let (nodes, variables) = read("bindings-get.json", &[])?;
+    let variables_context = context_for(&variables, &VariablesCorrespondence::default())?;
+    let supplement = saved()?;
+    let context = nuif_figcraft::NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&variables_context),
+    };
+    let imported = nuif_figcraft::import_nodes_in(&nodes, &NodeCorrespondence::default(), context)
+        .map_err(|e| error(&e))?;
+    let bound = imported
+        .document
+        .entities
+        .values()
+        .map(|entity| entity.authored.token_bindings.len())
+        .sum::<usize>();
+    let approximated = imported
+        .report
+        .fidelity
+        .iter()
+        .filter(|entry| entry.pointer.contains("boundVariables"))
+        .count();
+    let import_ok = bound == 4 && approximated == 0;
+
+    let identity = nuif_figcraft::plan_nodes_in(
+        &imported.document,
+        &nodes,
+        &imported.correspondence,
+        &options,
+        context,
+    )
+    .map_err(|e| error(&e))?;
+    host.run(
+        "bindings-identity.json",
+        &identity.steps,
+        Some(&file),
+        &file,
+    )?;
+    let (after, variables) = read("bindings-after.json", &[])?;
+    let variables_context = context_for(&variables, &variables_context.correspondence)?;
+    let supplement = saved()?;
+    let context = nuif_figcraft::NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&variables_context),
+    };
+    let reread = nuif_figcraft::import_nodes_in(&after, &NodeCorrespondence::default(), context)
+        .map_err(|e| error(&e))?;
+    let identity_ok = reread.repaired.is_empty() && reread.document == imported.document;
+
+    let mut target = reread.document.clone();
+    let token = |name: &str| {
+        target
+            .tokens
+            .values()
+            .find(|token| token.name == name)
+            .map(|token| token.id)
+    };
+    let (ink, surface) = (
+        token("ink").ok_or("ink")?,
+        token("surface").ok_or("surface")?,
+    );
+    let card = target
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some("Card"))
+        .map(|entity| entity.id)
+        .ok_or("card")?;
+    if let Some(entity) = target.entities.get_mut(&card) {
+        entity
+            .authored
+            .token_bindings
+            .insert(nuif_core::BoundProperty::Fill, ink);
+        entity.authored.layout.padding.top = 4.0;
+    }
+    let chip = nuif_core::EntityId::new(0x00c4_1900);
+    let mut entity = nuif_core::Entity::new(
+        chip,
+        nuif_core::EntityKind::Shape(nuif_core::ShapeKind::Rectangle),
+    );
+    entity.name = Some("Chip".to_owned());
+    entity.authored.position = nuif_core::Point { x: 0.0, y: 200.0 };
+    entity.authored.width = nuif_core::SizeIntent::Fixed(12.0);
+    entity.authored.height = nuif_core::SizeIntent::Fixed(12.0);
+    entity
+        .authored
+        .token_bindings
+        .insert(nuif_core::BoundProperty::Fill, surface);
+    target.entities.insert(chip, entity);
+    target.roots.push(chip);
+    target.refresh_token_bindings();
+    target.normalize_schema_version();
+    let edit =
+        nuif_figcraft::plan_nodes_in(&target, &after, &reread.correspondence, &options, context)
+            .map_err(|e| error(&e))?;
+    let applied = host.run("bindings-edit.json", &edit.steps, Some(&file), &file)?;
+    let results: Vec<Option<String>> = applied.iter().map(result_id).collect();
+    let bound_correspondence = bind_node_results(&edit, &results).map_err(|e| error(&e))?;
+    let chip_host = bound_correspondence
+        .nodes
+        .iter()
+        .find(|(_, entity)| **entity == chip)
+        .map(|(host, _)| host.clone())
+        .ok_or("chip host id")?;
+    let chip_ref = chip_host
+        .parse::<u64>()
+        .map_or_else(|_| json!(chip_host), |id| json!(id));
+    let (finished, variables) = read("bindings-final.json", &[chip_ref])?;
+    let variables_context = context_for(&variables, &variables_context.correspondence)?;
+    let supplement = saved()?;
+    let context = nuif_figcraft::NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&variables_context),
+    };
+    let final_import = nuif_figcraft::import_nodes_in(&finished, &bound_correspondence, context)
+        .map_err(|e| error(&e))?;
+    let noop = nuif_figcraft::plan_nodes_in(
+        &target,
+        &finished,
+        &final_import.correspondence,
+        &options,
+        context,
+    )
+    .map_err(|e| error(&e))?;
+    let edit_ok = final_import.document == target && noop.steps.is_empty();
+    Ok(json!({
+        "bound_properties": bound,
+        "import_ok": import_ok,
+        "identity_ok": identity_ok,
+        "edit_steps": edit.steps.len(),
+        "edit_ok": edit_ok,
+        "noop_steps": noop.steps.len(),
+        "passed": import_ok && identity_ok && edit_ok,
     }))
 }
 
