@@ -45,7 +45,8 @@ component (`authored.bindings`).
 
 **Overrides.** An override sets one property (`fill`, `visible`, `opacity`,
 `rotation`, `corner_radius`, `stroke`, `clip_content`, `width`, `height`,
-`layout`, whole `text`, or a nested instance's `component`) of one
+`layout`, whole `text`, a nested instance's `component`, or a token
+`binding` (RFC 0019), applied after the literal overrides of its list) of one
 definition entity named by a path with one entity per component boundary:
 empty for the root, `[d]` for a descendant `d`, `[n, d]` for a descendant
 `d` of nested instance `n`'s component. An override list is ordered by

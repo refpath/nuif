@@ -287,3 +287,37 @@ fn overrides_replace_token_bindings_in_expansion() {
     assert_eq!(placed.authored.fill, Some(srgb(0.0, 0.0, 1.0)));
     assert!(placed.authored.token_bindings.is_empty());
 }
+
+#[test]
+fn binding_overrides_rebind_after_literal_overrides() {
+    let mut document = bound();
+    apply_patch_with_inverse(
+        &mut document,
+        &patch(vec![Operation::SetInstanceState {
+            entity: PLACED,
+            value: Some(nuif_core::InstanceState {
+                parameters: BTreeMap::new(),
+                // Listed first by name, applied after the literal fill.
+                overrides: vec![
+                    nuif_core::Override {
+                        path: Vec::new(),
+                        value: nuif_core::OverrideValue::Binding {
+                            property: BoundProperty::Fill,
+                            token: Some(INK),
+                        },
+                    },
+                    nuif_core::Override {
+                        path: Vec::new(),
+                        value: nuif_core::OverrideValue::Fill(Some(srgb(0.0, 0.0, 1.0))),
+                    },
+                ],
+            }),
+        }]),
+    )
+    .unwrap();
+    let expanded = expand_instances(&document).unwrap().document;
+    let placed = &expanded.entities[&PLACED];
+    assert_eq!(placed.authored.token_bindings[&BoundProperty::Fill], INK);
+    // The ink token has one value in every mode.
+    assert_eq!(placed.authored.fill, Some(srgb(1.0, 0.0, 0.0)));
+}

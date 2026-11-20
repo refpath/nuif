@@ -49,7 +49,11 @@ a literal.
 **Components.** An override (RFC 0018) or a parameter binding of the same
 property replaces a token binding on the materialized entity, and
 materialized entities refresh in their own modes, so an instance under a
-frame that selects a dark mode resolves its bound fills in that mode.
+frame that selects a dark mode resolves its bound fills in that mode. A
+`binding` override binds or unbinds one property of a definition entity, so
+variants and instances can bind a property to another token; within one
+override list, binding overrides apply after literal overrides, so the
+result does not depend on the list's canonical order.
 
 **Envelope.** Any binding needs envelope version 6 (RFC 0014); the field is
 omitted when empty.

@@ -139,6 +139,12 @@ pub enum OverrideValue {
     Text(TextContent),
     /// The component of a nested instance (instance swap).
     Component(EntityId),
+    /// Binds a property to a token, or unbinds it (RFC 0019). Within one
+    /// override list, bindings apply after literal overrides.
+    Binding {
+        property: super::BoundProperty,
+        token: Option<EntityId>,
+    },
 }
 
 impl OverrideValue {
@@ -158,6 +164,7 @@ impl OverrideValue {
             Self::Layout(_) => "layout",
             Self::Text(_) => "text",
             Self::Component(_) => "component",
+            Self::Binding { property, .. } => super::binding_override_name(*property),
         }
     }
 
@@ -187,7 +194,10 @@ impl OverrideValue {
                 Bound::LetterSpacing,
                 Bound::TextContent,
             ],
-            Self::Rotation(_) | Self::ClipContent(_) | Self::Component(_) => &[],
+            Self::Rotation(_)
+            | Self::ClipContent(_)
+            | Self::Component(_)
+            | Self::Binding { .. } => &[],
         }
     }
 
@@ -213,7 +223,21 @@ impl OverrideValue {
                     *component = *value;
                 }
             }
+            Self::Binding { property, token } => match token {
+                Some(token) => {
+                    entity.authored.token_bindings.insert(*property, *token);
+                }
+                None => {
+                    entity.authored.token_bindings.remove(property);
+                }
+            },
         }
+    }
+
+    /// Whether this override sets a token binding.
+    #[must_use]
+    pub const fn is_binding(&self) -> bool {
+        matches!(self, Self::Binding { .. })
     }
 }
 
@@ -392,6 +416,9 @@ fn override_fits(document: &Document, target: &Entity, value: &OverrideValue) ->
                     .entities
                     .get(component)
                     .is_some_and(|entity| entity.kind == EntityKind::Component)
+        }
+        OverrideValue::Binding { token, .. } => {
+            token.is_none_or(|token| document.tokens.contains_key(&token))
         }
         _ => true,
     }
@@ -930,8 +957,13 @@ impl Expander<'_> {
         materialized.authored.instance = None;
         materialized.authored.bindings.clear();
         for layer in layers {
-            for item in layer.iter().filter(|item| item.path.is_empty()) {
-                item.value.apply(&mut materialized);
+            for binding in [false, true] {
+                for item in layer
+                    .iter()
+                    .filter(|item| item.path.is_empty() && item.value.is_binding() == binding)
+                {
+                    item.value.apply(&mut materialized);
+                }
             }
         }
         let placement = &root.authored;
@@ -1023,7 +1055,11 @@ impl Expander<'_> {
             if index == 1 {
                 Self::bind(source, &mut entity, values, &mut forwarded);
             }
-            for item in *layer {
+            let ordered = layer
+                .iter()
+                .filter(|item| !item.value.is_binding())
+                .chain(layer.iter().filter(|item| item.value.is_binding()));
+            for item in ordered {
                 match item.path.split_first() {
                     Some((first, [])) if *first == definition => {
                         item.value.apply(&mut entity);

@@ -2502,6 +2502,25 @@ const fn bind_field(property: nuif_core::BoundProperty) -> &'static str {
     }
 }
 
+/// `FigCraft` override groups that hold a bound property.
+const fn binding_groups(property: nuif_core::BoundProperty) -> &'static [&'static str] {
+    use nuif_core::BoundProperty as Bound;
+    match property {
+        Bound::Fill | Bound::TextColor => &["fills"],
+        Bound::StrokeColor | Bound::StrokeWidth => &["strokes"],
+        Bound::CornerRadius => &["corners"],
+        Bound::Opacity => &["opacity"],
+        Bound::Visible => &["visible"],
+        Bound::Gap => &["gap"],
+        Bound::PaddingTop | Bound::PaddingRight | Bound::PaddingBottom | Bound::PaddingLeft => {
+            &["padding"]
+        }
+        Bound::Width | Bound::Height => &["size"],
+        Bound::FontSize | Bound::LineHeight | Bound::LetterSpacing => &["textStyle"],
+        Bound::TextContent => &["characters"],
+    }
+}
+
 /// Token-bound properties carried by one `node.set` key.
 fn bound_by_key(key: &str, text: bool) -> &'static [nuif_core::BoundProperty] {
     use nuif_core::BoundProperty as Bound;
@@ -3393,6 +3412,7 @@ pub fn plan_nodes_in(
                         &targets,
                         &wanted.overrides,
                         &present.overrides,
+                        &variable_of,
                         &pointer,
                     )?);
                 }
@@ -4030,6 +4050,7 @@ fn override_steps(
     targets: &BTreeMap<EntityId, String>,
     wanted: &[Override],
     present: &[Override],
+    variable_of: &BTreeMap<EntityId, String>,
     pointer: &str,
 ) -> Result<Vec<CommandStep>, AdapterError> {
     let unsupported = |what: &str| {
@@ -4070,6 +4091,21 @@ fn override_steps(
             continue;
         }
         let (target, definition) = target_of(&item.path)?;
+        if let OverrideValue::Binding { property, token } = &item.value {
+            let variable = token
+                .map(|token| {
+                    variable_of.get(&token).cloned().ok_or_else(|| {
+                        unsupported(&format!("token {token} has no FigCraft variable"))
+                    })
+                })
+                .transpose()?;
+            steps.push(CommandStep {
+                command: "variable.bind".to_owned(),
+                params: json!({"ids": [target], "field": bind_field(*property), "variable": variable}),
+                name: None,
+            });
+            continue;
+        }
         let mut params = Map::new();
         match &item.value {
             OverrideValue::Fill(_)
@@ -4183,7 +4219,8 @@ fn override_steps(
             }
             OverrideValue::Rotation(_)
             | OverrideValue::ClipContent(_)
-            | OverrideValue::Component(_) => {
+            | OverrideValue::Component(_)
+            | OverrideValue::Binding { .. } => {
                 return Err(unsupported(&format!(
                     "{} overrides are not planned",
                     item.value.property()
@@ -4216,6 +4253,7 @@ fn override_steps(
             }
             OverrideValue::Layout(_) => &["padding", "gap", "alignment"],
             OverrideValue::Text(_) => &["characters", "textStyle", "fills"],
+            OverrideValue::Binding { property, .. } => binding_groups(property),
             OverrideValue::Rotation(_)
             | OverrideValue::ClipContent(_)
             | OverrideValue::Component(_) => {

@@ -56,6 +56,32 @@ pub enum BoundProperty {
     TextContent,
 }
 
+/// Name of a binding override of `property` (RFC 0018 override lists are
+/// ordered by path, then this name).
+#[must_use]
+pub const fn binding_override_name(property: BoundProperty) -> &'static str {
+    match property {
+        BoundProperty::Fill => "binding_fill",
+        BoundProperty::TextColor => "binding_text_color",
+        BoundProperty::StrokeColor => "binding_stroke_color",
+        BoundProperty::StrokeWidth => "binding_stroke_width",
+        BoundProperty::CornerRadius => "binding_corner_radius",
+        BoundProperty::Opacity => "binding_opacity",
+        BoundProperty::Visible => "binding_visible",
+        BoundProperty::Gap => "binding_gap",
+        BoundProperty::PaddingTop => "binding_padding_top",
+        BoundProperty::PaddingRight => "binding_padding_right",
+        BoundProperty::PaddingBottom => "binding_padding_bottom",
+        BoundProperty::PaddingLeft => "binding_padding_left",
+        BoundProperty::Width => "binding_width",
+        BoundProperty::Height => "binding_height",
+        BoundProperty::FontSize => "binding_font_size",
+        BoundProperty::LineHeight => "binding_line_height",
+        BoundProperty::LetterSpacing => "binding_letter_spacing",
+        BoundProperty::TextContent => "binding_text_content",
+    }
+}
+
 /// A token value converted for a bound property.
 #[derive(Clone, Debug, PartialEq)]
 enum BoundValue {
