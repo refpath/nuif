@@ -22,7 +22,7 @@ Extension lifecycle namespaces use the lowercase identifier grammar from RFC 000
 
 Unknown extension payloads MUST be preserved at their attachment point unless an operation explicitly removes the owning entity/property. An implementation that does not declare a namespace preserves its payloads byte-for-byte; one that declares it MAY re-encode deterministically. Payloads are opaque byte strings with a declared encoding (`Cbor` or `Octets`); a malformed payload yields a diagnostic on its owner and does not invalidate the document.
 
-An entity of unknown kind, or of a known kind with a newer schema version than supported, loads as `Unknown` with namespace, kind name, schema version and payload retained; its core fields stay typed and editable; layout uses the declared `fallback_kind` or `Container`; rendering reports `preserved_unrenderable`.
+An entity of unknown kind, or of a known kind with a newer schema version than supported, loads as `Unknown` with namespace, kind name, schema version and payload retained; its core fields stay typed and editable; layout uses the declared `fallback_kind` or `Container`; rendering reports `preserved_unrenderable`. This applies to entity records only; spec 08 and RFC 0014 refuse other record kinds with a newer version.
 
 ## Validation
 
