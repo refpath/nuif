@@ -27,7 +27,44 @@ re-imports refresh the same layers in place.
 | one plain solid fill `#RRGGBB(AA)` | `fill` (8-bit channels, exact in `f32`) |
 | `visible`, `opacity`, `cornerRadius` (number or four values), `clip` (frames) | `visual.visible`, `visual.opacity`, `visual.corner_radius`, `visual.clip_content` (RFC 0016) |
 | one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
-| any other layer type (text, instance, component, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+| plain single-style `TEXT` (see below) | `Text` with a linked face (RFC 0017), `approximated` |
+| any other layer type (rich or styled text, instance, component, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+
+## Text
+
+A `TEXT` layer maps when it carries only `characters`, `fontFamily`,
+`fontStyle`, `fontSize`, `lineHeight`, `letterSpacing`, `textAlign`,
+`textAutoResize`, at most one plain solid fill and the common geometry,
+visibility and opacity keys. Any other key (styled runs, decoration, list
+settings, maximum lines, leading trim, variations, rotation, strokes, effects)
+keeps the layer opaque.
+
+| FigCraft | NUIF text |
+|---|---|
+| `fontFamily` + `fontStyle` | one shared linked font asset per face (`face_asset_id`), no bytes; `font_sha256` absent |
+| `lineHeight` `Auto` / `"150%"` / px | `line_height_rule` `font_metrics` / `percent`, or absolute `line_height` |
+| `letterSpacing` `"-2%"` / px | `letter_spacing` percent / px |
+| `textAlign` `left`/`center`/`right` | `align` `left`/`center`/`right` (`justified` stays opaque) |
+| `textAutoResize` `widthAndHeight` / `height` / `none` | `wrap` `none` / `word` / `word` with `overflow: visible`; `truncate` stays opaque |
+| fill `#000000` / other / none | default colour / `color` / transparent `color` |
+| (always) | `leading: half_leading`, `line_height_snap: whole_pixel` |
+
+`node.get` does not report vertical alignment, letter case, paragraph spacing
+and indent, or OpenType features, and no other read command reports all of
+them. Imported text therefore records `approximated` at `text`: their defaults
+are assumed, and plans never write them, so the host keeps its values. Plans
+refuse a non-top vertical alignment because the result could not be verified.
+FigCraft adds `overrides: ["characters"]` to a text whose characters were
+edited, for instance swaps; that bookkeeping is ignored and never written.
+
+Plans emit `characters`, the face, size, line height, letter spacing,
+alignment, auto-resize mode and fill, create text with `node.create {type:
+"text"}`, and refuse text that requests exact bytes or a face without a style
+name, logical (`start`/`end`) alignment, ascent-top leading or unsnapped line
+pitches, sizing that contradicts the auto-resize mode, a text box fill, and
+corner radii or strokes on text.
+
+## Opaque layers
 
 An opaque layer's payload is its node JSON without its id, `pluginData` and
 the geometry FigCraft resolves from layout (position, absolute bounds, and
@@ -85,12 +122,20 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   command-line wiring.
 - `figcraft-variables-trial` runs a layer scenario against the real
   `figcraft-cli run`: identity writes, a host edit imported as exactly that
-  change, repair of a designer duplicate, and a NUIF-side addition with
-  reordering followed by an empty plan. Local runs with `figcraft-cli 0.18.1`
-  on macOS passed on 2026-11-20.
+  change, repair of a designer duplicate, a NUIF-side addition with
+  reordering, and a text restyle (content, size, percent line height, percent
+  letter spacing, centre alignment, colour) with a new wrapping caption, each
+  followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
+  passed on 2026-11-20.
+- Text tests: the captured label imports with independent expected values;
+  edits emit exactly the changed keys; creation; each plan refusal; seven
+  out-of-profile text shapes stay opaque; the edit bookkeeping is ignored.
 
 ## Not covered
 
-Text, components and instances, vector geometry, effects, rotation and
-variable bindings on layers need the text-font and component RFCs or further
-visual work before they can map to neutral semantics.
+Rich text runs, text decoration, case, lists, features and variations;
+components and instances; vector geometry, effects, rotation and variable
+bindings on layers need the component RFC or further visual and text work
+before they can map to neutral semantics. Linked faces have no glyph bytes,
+so NUIF layout estimates their metrics and the CPU renderer draws nothing for
+them.

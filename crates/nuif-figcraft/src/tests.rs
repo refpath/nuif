@@ -609,6 +609,20 @@ fn node_fixture() -> NodeSnapshot {
     parse_node_snapshot(NODES.as_bytes()).unwrap()
 }
 
+/// The capture with an out-of-profile text key on `Label`, which keeps that
+/// layer opaque.
+fn node_fixture_with_opaque_label() -> NodeSnapshot {
+    let mut snapshot = node_fixture();
+    let label = snapshot.roots[0]["children"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|child| child["name"] == "Label")
+        .unwrap();
+    label["textDecoration"] = json!("underline");
+    snapshot
+}
+
 fn entity_named<'a>(document: &'a Document, name: &str) -> &'a nuif_core::Entity {
     document
         .entities
@@ -647,10 +661,48 @@ fn captured_layer_tree_imports_with_independent_expected_values() {
         entity_named(document, "Row").authored.width,
         SizeIntent::Auto
     );
+    let label = entity_named(document, "Label");
+    assert_eq!(label.kind, EntityKind::Text);
+    assert_eq!(label.authored.width, SizeIntent::Auto);
+    let text = label.authored.text.as_ref().unwrap();
+    assert_eq!(text.content, "Hello");
+    assert_eq!(text.size, 12.0);
+    assert_eq!(text.line_height, None);
+    assert_eq!(text.font_sha256, None);
+    assert_eq!(
+        text.style.line_height_rule,
+        Some(nuif_core::LineHeightRule::FontMetrics)
+    );
+    assert_eq!(
+        text.style.line_height_snap,
+        nuif_core::LineHeightSnap::WholePixel
+    );
+    assert_eq!(text.style.leading, nuif_core::LeadingModel::HalfLeading);
+    assert_eq!(text.style.align, nuif_core::TextAlign::Left);
+    assert_eq!(text.style.wrap, nuif_core::TextWrap::None);
+    assert_eq!(text.style.color, None);
+    let face = nuif_core::FontFaceName {
+        family: "Inter".to_owned(),
+        style: Some("Regular".to_owned()),
+        weight: None,
+        slant: None,
+        postscript_name: None,
+        version: None,
+    };
+    assert_eq!(text.font_asset, Some(face_asset_id(&face)));
+    assert_eq!(document.assets.len(), 1);
     assert!(matches!(
-        entity_named(document, "Label").kind,
-        EntityKind::Unknown(_)
+        nuif_core::resolve_text_font_binding(document, text),
+        nuif_core::TextFontBinding::LinkedFace { .. }
     ));
+    let approximated: BTreeSet<&str> = imported
+        .report
+        .fidelity
+        .iter()
+        .filter(|entry| matches!(entry.status, Fidelity::Approximated { .. }))
+        .map(|entry| entry.pointer.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(approximated, BTreeSet::from(["text"]));
     assert_eq!(card.children.len(), 5);
     assert_eq!(imported.repaired.len(), 6);
     let unsupported: BTreeSet<&str> = imported
@@ -668,7 +720,7 @@ fn captured_layer_tree_imports_with_independent_expected_values() {
         badge.authored.visual.corner_radius,
         nuif_core::CornerRadii::uniform(4.0)
     );
-    assert_eq!(document.schema_version, 3);
+    assert_eq!(document.schema_version, 4);
 }
 
 #[test]
@@ -801,7 +853,17 @@ fn renumber(node: &mut Value, next: &mut u64) {
 
 #[test]
 fn duplicated_identity_is_repaired_and_opaque_layers_are_protected() {
-    let snapshot = node_fixture();
+    let snapshot = node_fixture_with_opaque_label();
+    assert!(matches!(
+        entity_named(
+            &import_nodes(&snapshot, &NodeCorrespondence::default())
+                .unwrap()
+                .document,
+            "Label"
+        )
+        .kind,
+        nuif_core::EntityKind::Unknown(_)
+    ));
     let first = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
     let identity = plan_nodes(
         &first.document,
@@ -879,4 +941,207 @@ fn duplicated_identity_is_repaired_and_opaque_layers_are_protected() {
     };
     let plan = plan_nodes(&removed, &snapshot, &first.correspondence, &deleting).unwrap();
     assert!(plan.steps.iter().any(|step| step.command == "edit.delete"));
+}
+
+fn label_text(document: &mut Document) -> &mut nuif_core::TextContent {
+    let label = entity_named(document, "Label").id;
+    document
+        .entities
+        .get_mut(&label)
+        .unwrap()
+        .authored
+        .text
+        .as_mut()
+        .unwrap()
+}
+
+#[test]
+fn text_plans_write_only_changed_text_keys_and_create_text() {
+    use nuif_core::{EntityKind, LineHeightRule, SizeIntent, TextAlign, TextLength};
+    let snapshot = node_fixture();
+    let first = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let identity = plan_nodes(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current = import_nodes(&host, &NodeCorrespondence::default()).unwrap();
+    assert_eq!(current.document, first.document);
+
+    let mut edited = current.document.clone();
+    let text = label_text(&mut edited);
+    text.content = "Hi there".to_owned();
+    text.size = 14.0;
+    text.style.line_height_rule = Some(LineHeightRule::Percent(150.0));
+    text.style.letter_spacing = TextLength::Percent(-2.0);
+    text.style.align = TextAlign::Center;
+    text.style.color = Some(nuif_core::Color {
+        space: nuif_core::ColorSpace::Srgb,
+        red: 1.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 1.0,
+    });
+    let plan = plan_nodes(
+        &edited,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    let params = plan.steps[0].params.as_object().unwrap();
+    let keys: BTreeSet<&str> = params.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from([
+            "characters",
+            "fills",
+            "fontSize",
+            "ids",
+            "letterSpacing",
+            "lineHeight",
+            "textAlign"
+        ])
+    );
+    assert_eq!(params["lineHeight"], json!("150%"));
+    assert_eq!(params["letterSpacing"], json!("-2%"));
+    assert_eq!(params["fills"], json!(["#FF0000"]));
+
+    // A new fixed-width wrapping caption in the card reuses the linked face.
+    let mut created = current.document.clone();
+    let caption = EntityId::new(5_151);
+    let mut entity = nuif_core::Entity::new(caption, EntityKind::Text);
+    entity.name = Some("Caption".to_owned());
+    entity.authored.width = SizeIntent::Fixed(120.0);
+    let mut text = label_text(&mut created).clone();
+    text.content = "A longer caption".to_owned();
+    text.style.wrap = nuif_core::TextWrap::Word;
+    entity.authored.text = Some(text);
+    created.entities.insert(caption, entity);
+    let card = entity_named(&created, "Card").id;
+    created
+        .entities
+        .get_mut(&card)
+        .unwrap()
+        .children
+        .push(caption);
+    let plan = plan_nodes(
+        &created,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let create = plan
+        .steps
+        .iter()
+        .find(|step| step.command == "node.create")
+        .unwrap();
+    assert_eq!(create.params["type"], json!("text"));
+    let props = &create.params["props"];
+    assert_eq!(props["fontFamily"], json!("Inter"));
+    assert_eq!(props["fontStyle"], json!("Regular"));
+    assert_eq!(props["textAutoResize"], json!("height"));
+    assert_eq!(props["width"], json!(120.0));
+    assert_eq!(props["lineHeight"], json!("auto"));
+    assert!(props.get("strokes").is_none() && props.get("cornerRadius").is_none());
+}
+
+#[test]
+fn text_without_a_verifiable_figcraft_form_is_refused() {
+    let snapshot = node_fixture();
+    let current = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let refused = |change: fn(&mut Document)| {
+        let mut document = current.document.clone();
+        change(&mut document);
+        document.normalize_schema_version();
+        match plan_nodes(
+            &document,
+            &snapshot,
+            &current.correspondence,
+            &HostOptions::default(),
+        ) {
+            Err(AdapterError::UnsupportedDocument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    };
+    assert!(
+        refused(|document| {
+            label_text(document).style.vertical_align = nuif_core::TextVerticalAlign::Middle;
+        })
+        .contains("vertical")
+    );
+    assert!(
+        refused(|document| label_text(document).style.align = nuif_core::TextAlign::Start)
+            .contains("logical")
+    );
+    assert!(
+        refused(|document| label_text(document).style.wrap = nuif_core::TextWrap::Word)
+            .contains("auto-resize")
+    );
+    assert!(
+        refused(|document| {
+            label_text(document).font_sha256 = Some("a".repeat(64));
+        })
+        .contains("linked face")
+    );
+    assert!(
+        refused(|document| {
+            let label = entity_named(document, "Label").id;
+            document.entities.get_mut(&label).unwrap().authored.fill = Some(nuif_core::black());
+        })
+        .contains("glyph colour")
+    );
+}
+
+#[test]
+fn edited_text_bookkeeping_is_ignored() {
+    let mut snapshot = node_fixture();
+    let plain = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let label = snapshot.roots[0]["children"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|child| child["name"] == "Label")
+        .unwrap();
+    label["overrides"] = json!(["characters"]);
+    let marked = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    assert_eq!(marked.document, plain.document);
+}
+
+#[test]
+fn text_outside_the_plain_profile_stays_opaque() {
+    for (key, value) in [
+        ("textAutoResize", json!("truncate")),
+        ("textAlign", json!("justified")),
+        ("styledRuns", json!([{"start": 0, "end": 2}])),
+        ("lineHeight", json!("0%")),
+        (
+            "fills",
+            json!([{"type": "solid", "color": "#000000", "opacity": 0.5}]),
+        ),
+        ("overrides", json!(["characters", "fills"])),
+    ] {
+        let mut snapshot = node_fixture();
+        let label = snapshot.roots[0]["children"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|child| child["name"] == "Label")
+            .unwrap();
+        label[key] = value;
+        let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+        assert!(
+            matches!(
+                entity_named(&imported.document, "Label").kind,
+                nuif_core::EntityKind::Unknown(_)
+            ),
+            "{key}"
+        );
+        assert!(imported.document.assets.is_empty(), "{key}");
+    }
 }

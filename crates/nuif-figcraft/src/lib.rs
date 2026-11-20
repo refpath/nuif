@@ -50,8 +50,9 @@ mod plan;
 
 pub use nodes::{
     ImportedNodes, MAX_NODE_SNAPSHOT_BYTES, MAX_NODES, NODES_PROFILE_NAME, NUIF_ID_KEY,
-    NodeCorrespondence, NodePlan, NodeSnapshot, OPAQUE_NAMESPACE, bind_node_results, import_nodes,
-    parse_node_snapshot, plan_nodes, simulate_node_plan,
+    NodeCorrespondence, NodePlan, NodeSnapshot, OPAQUE_NAMESPACE, UNOBSERVED_TEXT_PROPERTIES,
+    bind_node_results, face_asset_id, import_nodes, parse_node_snapshot, plan_nodes,
+    simulate_node_plan,
 };
 
 pub use plan::{

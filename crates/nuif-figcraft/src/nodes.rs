@@ -1,8 +1,8 @@
 //! `nuif-figcraft-nodes-0`: `FigCraft` layer trees of frames (freeform or stack
-//! auto layout), rectangles and ellipses with fixed, hug or fill sizing and at
-//! most one solid fill. Other layer types are carried as opaque `Unknown`
-//! entities that plans never change. Identity lives in each layer's
-//! `pluginData["nuif.id"]`.
+//! auto layout), rectangles, ellipses and plain single-style text with linked
+//! fonts (RFC 0017), with fixed, hug or fill sizing and at most one solid fill.
+//! Other layer types are carried as opaque `Unknown` entities that plans never
+//! change. Identity lives in each layer's `pluginData["nuif.id"]`.
 
 use crate::plan::CommandStep;
 use crate::{AdapterError, HostOptions, derived_id, host_report};
@@ -10,9 +10,11 @@ use nuif_adapter::{
     CorrespondenceTarget, FidelityEntry, HostAdapterReport, HostCorrespondenceRecord, HostDirection,
 };
 use nuif_core::{
-    Align, Color, ColorSpace, CornerRadii, Document, Edges, Entity, EntityId, EntityKind, Fidelity,
-    FlowDirection, LayoutFamily, OpaqueEncoding, OpaquePayload, Point, Severity, ShapeKind,
-    SizeIntent, Stroke, StrokeAlign, UnknownKind, validate,
+    Align, Asset, AssetId, AssetKind, AssetPortability, Color, ColorSpace, CornerRadii, Document,
+    Edges, Entity, EntityId, EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName,
+    LayoutFamily, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding, OpaquePayload,
+    Point, Severity, ShapeKind, SizeIntent, Stroke, StrokeAlign, TextAlign, TextContent,
+    TextLength, TextOverflow, TextStyle, TextVerticalAlign, TextWrap, UnknownKind, validate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -315,6 +317,327 @@ fn opaque_payload(node: &Value) -> Value {
     payload
 }
 
+/// Keys a plain text layer may carry; any other key keeps it opaque.
+const TEXT_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "type",
+    "characters",
+    "fontFamily",
+    "fontStyle",
+    "fontSize",
+    "lineHeight",
+    "letterSpacing",
+    "textAlign",
+    "textAutoResize",
+    "fills",
+    "width",
+    "height",
+    "x",
+    "y",
+    "sizing",
+    "constraints",
+    "absoluteBounds",
+    "pluginData",
+    "visible",
+    "opacity",
+    "absolute",
+    "overrides",
+];
+
+/// Stable id of the linked font asset for one face.
+#[must_use]
+pub fn face_asset_id(face: &FontFaceName) -> AssetId {
+    let key = format!("{}\0{}", face.family, face.style.as_deref().unwrap_or(""));
+    AssetId::new(derived_id("font-face", &key).0)
+}
+
+fn number_or_text(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        .filter(|number: &f64| number.is_finite())
+}
+
+/// Text properties `node.get` does not report, so an imported text cannot
+/// show them and a plan cannot verify them.
+pub const UNOBSERVED_TEXT_PROPERTIES: &str =
+    "vertical alignment, letter case, paragraph spacing and indent, and OpenType features";
+
+fn percent(text: &str) -> Option<f64> {
+    text.strip_suffix('%')
+        .and_then(|number| number.trim().parse::<f64>().ok())
+        .filter(|number| number.is_finite())
+}
+
+/// Maps a plain single-style text layer (RFC 0017) or explains why not.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one key-by-key mapping keeps every refusal next to the key it concerns"
+)]
+fn plain_text(node: &Value) -> Result<(TextContent, FontFaceName), String> {
+    let object = node.as_object().ok_or("text layer is not an object")?;
+    if let Some(key) = object.keys().find(|key| !TEXT_KEYS.contains(&key.as_str())) {
+        return Err(format!("text key {key} is outside the profile"));
+    }
+    // FigCraft records an edited text as `overrides: ["characters"]` so that
+    // instance swaps keep it; that bookkeeping is ignored and never written.
+    if let Some(overrides) = object.get("overrides")
+        && !overrides
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item == "characters"))
+    {
+        return Err("text overrides other than characters are outside the profile".to_owned());
+    }
+    let family = object
+        .get("fontFamily")
+        .and_then(Value::as_str)
+        .ok_or("font family is missing")?;
+    let face = FontFaceName {
+        family: family.to_owned(),
+        style: Some(
+            object
+                .get("fontStyle")
+                .and_then(Value::as_str)
+                .ok_or("font style is missing")?
+                .to_owned(),
+        ),
+        weight: None,
+        slant: None,
+        postscript_name: None,
+        version: None,
+    };
+    let size = object
+        .get("fontSize")
+        .and_then(number_or_text)
+        .filter(|size| *size > 0.0)
+        .ok_or("font size is missing")?;
+    // FigCraft centres the line box (half-leading) and rounds line pitches to
+    // whole pixels.
+    let mut style = TextStyle {
+        line_height_snap: LineHeightSnap::WholePixel,
+        leading: LeadingModel::HalfLeading,
+        ..TextStyle::default()
+    };
+    let line_height = match object.get("lineHeight") {
+        None => {
+            style.line_height_rule = Some(LineHeightRule::FontMetrics);
+            None
+        }
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("auto") => {
+            style.line_height_rule = Some(LineHeightRule::FontMetrics);
+            None
+        }
+        Some(Value::String(text)) if text.ends_with('%') => {
+            let value = percent(text)
+                .filter(|value| *value > 0.0)
+                .ok_or("line height is malformed")?;
+            style.line_height_rule = Some(LineHeightRule::Percent(value));
+            None
+        }
+        Some(value) => Some(
+            number_or_text(value)
+                .filter(|value| *value > 0.0)
+                .ok_or("line height is malformed")?,
+        ),
+    };
+    style.letter_spacing = match object.get("letterSpacing") {
+        None => TextLength::default(),
+        Some(Value::String(text)) if text.ends_with('%') => {
+            let value = percent(text).ok_or("letter spacing is malformed")?;
+            if value == 0.0 {
+                TextLength::default()
+            } else {
+                TextLength::Percent(value)
+            }
+        }
+        Some(value) => {
+            let value = number_or_text(value).ok_or("letter spacing is malformed")?;
+            TextLength::Px(if value == 0.0 { 0.0 } else { value })
+        }
+    };
+    style.align = match object
+        .get("textAlign")
+        .and_then(Value::as_str)
+        .unwrap_or("left")
+    {
+        "left" => TextAlign::Left,
+        "center" => TextAlign::Center,
+        "right" => TextAlign::Right,
+        other => return Err(format!("text alignment {other} is outside the profile")),
+    };
+    match object
+        .get("textAutoResize")
+        .and_then(Value::as_str)
+        .unwrap_or("widthAndHeight")
+    {
+        "widthAndHeight" => {}
+        "height" => style.wrap = TextWrap::Word,
+        "none" => {
+            style.wrap = TextWrap::Word;
+            style.overflow = TextOverflow::Visible;
+        }
+        other => return Err(format!("text auto-resize {other} is outside the profile")),
+    }
+    // `node.get` omits `fills` when a text has none: its glyphs are invisible.
+    style.color = match fill(node)? {
+        None => Some(transparent()),
+        Some(color) if color == nuif_core::black() => None,
+        Some(color) => Some(color),
+    };
+    let content = object
+        .get("characters")
+        .and_then(Value::as_str)
+        .ok_or("characters are missing")?;
+    Ok((
+        TextContent {
+            content: content.to_owned(),
+            font: family.to_owned(),
+            font_sha256: None,
+            font_asset: Some(face_asset_id(&face)),
+            size,
+            line_height,
+            style,
+        },
+        face,
+    ))
+}
+
+const fn transparent() -> Color {
+    Color {
+        space: ColorSpace::Srgb,
+        red: 0.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 0.0,
+    }
+}
+
+/// `node.set` keys for a text entity, or why it has no `FigCraft` form.
+fn text_params(
+    document: &Document,
+    entity: &Entity,
+    params: &mut Map<String, Value>,
+    pointer: &str,
+) -> Result<(), AdapterError> {
+    let unsupported = |what: &str| {
+        AdapterError::UnsupportedDocument(format!("{pointer}: {what} in {NODES_PROFILE_NAME}"))
+    };
+    let text = entity
+        .authored
+        .text
+        .as_ref()
+        .ok_or_else(|| unsupported("a text without content has no FigCraft form"))?;
+    let face = match text
+        .font_asset
+        .and_then(|asset| document.assets.get(&asset))
+    {
+        Some(Asset {
+            kind: AssetKind::Font(FontAsset {
+                face: Some(face), ..
+            }),
+            ..
+        }) if text.font_sha256.is_none() => face,
+        _ => return Err(unsupported("text must request a linked face")),
+    };
+    let style_name = face
+        .style
+        .as_deref()
+        .ok_or_else(|| unsupported("a face without a style name has no FigCraft form"))?;
+    let style = &text.style;
+    if style.leading != LeadingModel::HalfLeading
+        || style.line_height_snap != LineHeightSnap::WholePixel
+    {
+        return Err(unsupported(
+            "text must use half-leading and whole-pixel line pitches",
+        ));
+    }
+    if style.vertical_align != TextVerticalAlign::Top {
+        return Err(unsupported(&format!(
+            "vertical text alignment cannot be verified because node.get does not report {UNOBSERVED_TEXT_PROPERTIES}"
+        )));
+    }
+    let line_height = match (text.line_height, style.line_height_rule) {
+        (Some(value), None) => json!(value),
+        (None, Some(LineHeightRule::Percent(value))) => json!(format!("{value}%")),
+        (None, Some(LineHeightRule::FontMetrics)) => json!("auto"),
+        _ => return Err(unsupported("an ambiguous line height has no FigCraft form")),
+    };
+    let letter_spacing = match style.letter_spacing {
+        TextLength::Px(value) => json!(value),
+        TextLength::Percent(value) => json!(format!("{value}%")),
+    };
+    let align = match style.align {
+        TextAlign::Left => "left",
+        TextAlign::Center => "center",
+        TextAlign::Right => "right",
+        TextAlign::Start | TextAlign::End => {
+            return Err(unsupported(
+                "logical text alignment has no FigCraft form; use left, center or right",
+            ));
+        }
+    };
+    let auto_resize = match (style.wrap, style.overflow) {
+        (TextWrap::None, TextOverflow::Clip) => "widthAndHeight",
+        (TextWrap::Word, TextOverflow::Clip) => "height",
+        (TextWrap::Word, TextOverflow::Visible) => "none",
+        (TextWrap::None, TextOverflow::Visible) => {
+            return Err(unsupported("unwrapped text with visible overflow"));
+        }
+    };
+    let width_hugs = entity.authored.width == SizeIntent::Auto;
+    let height_hugs = entity.authored.height == SizeIntent::Auto;
+    let consistent = match auto_resize {
+        "widthAndHeight" => width_hugs && height_hugs,
+        "height" => !width_hugs && height_hugs,
+        _ => !width_hugs && !height_hugs,
+    };
+    if !consistent {
+        return Err(unsupported(
+            "text sizing must match its wrap and overflow (auto-resize)",
+        ));
+    }
+    let fills = match style.color {
+        None => json!(["#000000"]),
+        Some(color) if color == transparent() => json!([]),
+        Some(color) => json!([color_hex(&color).ok_or_else(|| {
+            AdapterError::UnrepresentableValue {
+                pointer: format!("{pointer}/authored/text/style/color"),
+            }
+        })?]),
+    };
+    params.insert("characters".to_owned(), json!(text.content));
+    params.insert("fontFamily".to_owned(), json!(face.family));
+    params.insert("fontStyle".to_owned(), json!(style_name));
+    params.insert("fontSize".to_owned(), json!(text.size));
+    params.insert("lineHeight".to_owned(), line_height);
+    params.insert("letterSpacing".to_owned(), letter_spacing);
+    params.insert("textAlign".to_owned(), json!(align));
+    params.insert("textAutoResize".to_owned(), json!(auto_resize));
+    params.insert("fills".to_owned(), fills);
+    Ok(())
+}
+
+fn face_asset(face: &FontFaceName) -> Asset {
+    Asset {
+        schema_version: 1,
+        id: face_asset_id(face),
+        name: Some(face.to_string()),
+        resource: None,
+        portability: AssetPortability::Linked,
+        kind: AssetKind::Font(FontAsset {
+            face_index: 0,
+            decoder_profile: String::new(),
+            names: Vec::new(),
+            axes: std::collections::BTreeMap::new(),
+            features: std::collections::BTreeMap::new(),
+            coverage: Vec::new(),
+            policy_evidence: std::collections::BTreeMap::new(),
+            face: Some(face.clone()),
+        }),
+    }
+}
+
 fn corner_radius(node: &Value) -> Result<CornerRadii, String> {
     match node.get("cornerRadius") {
         None | Some(Value::Null) => Ok(CornerRadii::default()),
@@ -511,10 +834,13 @@ pub fn import_nodes(
         let node = item.node;
         let kind = node_type(node);
         let pointer = |property: &str| format!("/host/nodes/{}/{property}", item.id);
-        let mut entity = if supported_type(kind) {
+        let text = (kind == "TEXT").then(|| plain_text(node).ok()).flatten();
+        let mapped = supported_type(kind) || text.is_some();
+        let mut entity = if mapped {
             let entity_kind = match kind {
                 "FRAME" => EntityKind::Container,
                 "RECTANGLE" => EntityKind::Shape(ShapeKind::Rectangle),
+                "TEXT" => EntityKind::Text,
                 _ => EntityKind::Shape(ShapeKind::Ellipse),
             };
             Entity::new(id, entity_kind)
@@ -542,7 +868,7 @@ pub fn import_nodes(
             )
         };
         entity.name = node.get("name").and_then(Value::as_str).map(str::to_owned);
-        if supported_type(kind) {
+        if mapped {
             let width = sizing(node, "horizontal", "width");
             let height = sizing(node, "vertical", "height");
             match (width, height) {
@@ -604,13 +930,15 @@ pub fn import_nodes(
                     };
                 }
             }
-            match fill(node) {
-                Ok(color) => entity.authored.fill = color,
-                Err(reason) => fidelity.push(FidelityEntry {
-                    target: CorrespondenceTarget::Entity { id },
-                    pointer: pointer("fills"),
-                    status: Fidelity::Unsupported { reason },
-                }),
+            if kind != "TEXT" {
+                match fill(node) {
+                    Ok(color) => entity.authored.fill = color,
+                    Err(reason) => fidelity.push(FidelityEntry {
+                        target: CorrespondenceTarget::Entity { id },
+                        pointer: pointer("fills"),
+                        status: Fidelity::Unsupported { reason },
+                    }),
+                }
             }
             let visual = &mut entity.authored.visual;
             visual.visible = node.get("visible").and_then(Value::as_bool) != Some(false);
@@ -640,6 +968,20 @@ pub fn import_nodes(
                     pointer: pointer("strokes"),
                     status: Fidelity::Unsupported { reason },
                 }),
+            }
+            if let Some((content, face)) = text {
+                entity.authored.text = Some(content);
+                let asset = face_asset(&face);
+                document.assets.entry(asset.id).or_insert(asset);
+                fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: pointer("text"),
+                    status: Fidelity::Approximated {
+                        reason: format!(
+                            "node.get does not report {UNOBSERVED_TEXT_PROPERTIES}; their defaults are assumed and plans never write them"
+                        ),
+                    },
+                });
             }
             for (property, reason) in unsupported_properties(node) {
                 fidelity.push(FidelityEntry {
@@ -716,6 +1058,8 @@ fn size_params(
             SizeIntent::Auto if entity.kind == EntityKind::Container => {
                 params.insert(axis.to_owned(), json!("hug"));
             }
+            // Text hugs through its auto-resize mode (text_params).
+            SizeIntent::Auto if entity.kind == EntityKind::Text => {}
             SizeIntent::Fill => {
                 params.insert(axis.to_owned(), json!("fill"));
             }
@@ -779,6 +1123,7 @@ fn layout_params(entity: &Entity, params: &mut Map<String, Value>) -> Result<(),
 }
 
 fn entity_params(
+    document: &Document,
     entity: &Entity,
     in_flow: bool,
     pointer: &str,
@@ -789,17 +1134,27 @@ fn entity_params(
     }
     size_params(entity, &mut params, pointer)?;
     layout_params(entity, &mut params)?;
-    let fills = match &entity.authored.fill {
-        None => json!([]),
-        Some(color) => {
-            json!([
-                color_hex(color).ok_or_else(|| AdapterError::UnrepresentableValue {
-                    pointer: format!("{pointer}/fill"),
-                })?
-            ])
+    let is_text = entity.kind == EntityKind::Text;
+    if is_text {
+        if entity.authored.fill.is_some() {
+            return Err(AdapterError::UnsupportedDocument(format!(
+                "{pointer}: a text box fill has no FigCraft form; glyph colour is the text style colour"
+            )));
         }
-    };
-    params.insert("fills".to_owned(), fills);
+        text_params(document, entity, &mut params, pointer)?;
+    } else {
+        let fills = match &entity.authored.fill {
+            None => json!([]),
+            Some(color) => {
+                json!([
+                    color_hex(color).ok_or_else(|| AdapterError::UnrepresentableValue {
+                        pointer: format!("{pointer}/fill"),
+                    })?
+                ])
+            }
+        };
+        params.insert("fills".to_owned(), fills);
+    }
     let visual = &entity.authored.visual;
     if visual.rotation != 0.0 {
         return Err(AdapterError::UnsupportedDocument(format!(
@@ -809,7 +1164,13 @@ fn entity_params(
     params.insert("visible".to_owned(), json!(visual.visible));
     params.insert("opacity".to_owned(), json!(visual.opacity));
     let radii = visual.corner_radius;
-    if !matches!(entity.kind, EntityKind::Shape(ShapeKind::Ellipse)) {
+    if is_text {
+        if !radii.is_zero() || visual.stroke.is_some() {
+            return Err(AdapterError::UnsupportedDocument(format!(
+                "{pointer}: corner radii and strokes on text are outside {NODES_PROFILE_NAME}"
+            )));
+        }
+    } else if !matches!(entity.kind, EntityKind::Shape(ShapeKind::Ellipse)) {
         params.insert(
             "cornerRadius".to_owned(),
             json!([
@@ -821,6 +1182,7 @@ fn entity_params(
         );
     }
     match &visual.stroke {
+        _ if is_text => {}
         None => {
             params.insert("strokes".to_owned(), json!([]));
         }
@@ -962,11 +1324,12 @@ pub fn plan_nodes(
                 });
             }
             if !matches!(entity.kind, EntityKind::Unknown(_)) {
-                let wanted = entity_params(entity, in_flow, &pointer)?;
+                let wanted = entity_params(document, entity, in_flow, &pointer)?;
                 let existing_in_flow = existing_parent.is_some_and(|parent| {
                     current.document.entities[&parent].authored.layout.family == LayoutFamily::Stack
                 });
                 let present = entity_params(
+                    &current.document,
                     existing,
                     existing_in_flow && existing_parent == parent,
                     &pointer,
@@ -992,13 +1355,14 @@ pub fn plan_nodes(
                 EntityKind::Container => "frame",
                 EntityKind::Shape(ShapeKind::Rectangle) => "rectangle",
                 EntityKind::Shape(ShapeKind::Ellipse) => "ellipse",
+                EntityKind::Text => "text",
                 _ => {
                     return Err(AdapterError::UnsupportedDocument(format!(
-                        "{pointer}: only frames, rectangles and ellipses can be created"
+                        "{pointer}: only frames, rectangles, ellipses and text can be created"
                     )));
                 }
             };
-            let mut props = entity_params(entity, in_flow, &pointer)?;
+            let mut props = entity_params(document, entity, in_flow, &pointer)?;
             props.insert(
                 "pluginData".to_owned(),
                 json!({NUIF_ID_KEY: id.to_string()}),
@@ -1142,8 +1506,28 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     for (key, value) in params {
         match key.as_str() {
             "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
-            | "strokeWeight" | "strokeAlign" | "clip" => {
+            | "strokeWeight" | "strokeAlign" | "clip" | "characters" | "fontFamily"
+            | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" => {
                 object.insert(key.clone(), value.clone());
+            }
+            "textAutoResize" => {
+                // FigCraft derives a text's sizing from its auto-resize mode.
+                let mode = value.as_str().unwrap_or_default();
+                object.insert(key.clone(), value.clone());
+                let sizing = object.entry("sizing").or_insert_with(|| json!({}));
+                for axis in ["horizontal", "vertical"] {
+                    let hugs = match mode {
+                        "widthAndHeight" => true,
+                        "height" => axis == "vertical",
+                        _ => false,
+                    };
+                    let current = sizing.get(axis).and_then(Value::as_str).unwrap_or("fixed");
+                    if hugs {
+                        sizing[axis] = json!("hug");
+                    } else if current == "hug" {
+                        sizing[axis] = json!("fixed");
+                    }
+                }
             }
             "strokes" => {
                 let strokes: Vec<Value> = value

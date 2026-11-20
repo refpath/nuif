@@ -514,6 +514,77 @@ fn layers(host: &Host) -> Result<Value, String> {
     .map_err(|e| error(&e))?;
     let addition_ok = final_import.document == target && noop.steps.is_empty();
 
+    // RFC 0017 text: restyle the captured label and create a wrapping caption
+    // that reuses its linked face.
+    let mut styled = target.clone();
+    let label = styled
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some("Label"))
+        .map(|entity| entity.id)
+        .ok_or("label entity")?;
+    let mut caption_text = {
+        let text = styled
+            .entities
+            .get_mut(&label)
+            .and_then(|entity| entity.authored.text.as_mut())
+            .ok_or("label is not mapped as text")?;
+        let original = text.clone();
+        "Hi there".clone_into(&mut text.content);
+        text.size = 14.0;
+        text.style.line_height_rule = Some(nuif_core::LineHeightRule::Percent(150.0));
+        text.style.letter_spacing = nuif_core::TextLength::Percent(-2.0);
+        text.style.align = nuif_core::TextAlign::Center;
+        text.style.color = Some(nuif_core::Color {
+            space: nuif_core::ColorSpace::Srgb,
+            red: 1.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+        });
+        original
+    };
+    "A longer caption that wraps".clone_into(&mut caption_text.content);
+    caption_text.style.wrap = nuif_core::TextWrap::Word;
+    let caption = nuif_core::EntityId::new(0x00ca_9710);
+    let mut entity = nuif_core::Entity::new(caption, nuif_core::EntityKind::Text);
+    entity.name = Some("Caption".to_owned());
+    entity.authored.width = nuif_core::SizeIntent::Fixed(120.0);
+    entity.authored.text = Some(caption_text);
+    styled.entities.insert(caption, entity);
+    styled
+        .entities
+        .get_mut(&card_entity)
+        .ok_or("card entity")?
+        .children
+        .push(caption);
+    let text_plan = plan_nodes(
+        &styled,
+        &final_snapshot,
+        &final_import.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = text_plan.steps.clone();
+    steps.push(get(&card_ref));
+    steps.push(get(&copy));
+    let texted = host.run("layers-text.json", &steps, Some(&file), &file)?;
+    let results: Vec<Option<String>> = texted[..text_plan.steps.len()]
+        .iter()
+        .map(result_id)
+        .collect();
+    let text_bound = bind_node_results(&text_plan, &results).map_err(|e| error(&e))?;
+    let text_snapshot = node_snapshot(&texted[text_plan.steps.len()..]);
+    let text_import = import_nodes(&text_snapshot, &text_bound).map_err(|e| error(&e))?;
+    let text_noop = plan_nodes(
+        &styled,
+        &text_snapshot,
+        &text_import.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let text_ok = text_import.document == styled && text_noop.steps.is_empty();
+
     Ok(json!({
         "identity_steps": identity.steps.len(),
         "identity_ok": identity_ok,
@@ -522,7 +593,10 @@ fn layers(host: &Host) -> Result<Value, String> {
         "duplicate_ok": duplicate_ok,
         "addition_steps": addition.steps.len(),
         "addition_ok": addition_ok,
-        "passed": identity_ok && edit_ok && duplicate_ok && addition_ok,
+        "text_steps": text_plan.steps.len(),
+        "text_ok": text_ok,
+        "text_noop_steps": text_noop.steps.len(),
+        "passed": identity_ok && edit_ok && duplicate_ok && addition_ok && text_ok,
     }))
 }
 
