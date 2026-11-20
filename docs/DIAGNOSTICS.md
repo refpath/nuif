@@ -55,6 +55,8 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `MODEL_CHILD_MISSING` | error | model | model validation | A child identity does not exist in the entity map. |
 | `MODEL_COMPONENT_MISSING` | error | model | model validation | An instance references an absent or non-component entity. |
 | `MODEL_CONTAINMENT_CYCLE` | error | model | model validation | Entity containment contains a cycle. |
+| `MODEL_DOCUMENT_VERSION_NOT_MINIMAL` | error | model | model validation | The document envelope version exceeds the minimum version its content requires (RFC 0014). |
+| `MODEL_DOCUMENT_VERSION_TOO_LOW` | error | model | model validation | The document envelope version is below the version its content requires (RFC 0014). |
 | `MODEL_DOCUMENT_VERSION_UNSUPPORTED` | error | model | model validation | The document schema version is newer than the implementation. |
 | `MODEL_DUPLICATE_CHILD` | error | model | model validation | One parent lists the same child more than once. |
 | `MODEL_DUPLICATE_ROOT` | error | model | model validation | The root list contains the same entity more than once. |
@@ -69,8 +71,24 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `MODEL_RESPONSIVE_RANGE_INVALID` | error | model | model validation | A responsive minimum width exceeds its maximum width. |
 | `MODEL_ROOT_HAS_PARENT` | error | model | model validation | A root entity is also listed as a child. |
 | `MODEL_ROOT_MISSING` | error | model | model validation | A root identity does not exist in the entity map. |
+| `MODEL_TOKEN_ALIAS_CYCLE` | error | model | model validation | Token aliases form a cycle in the union of all mode values (RFC 0015). |
+| `MODEL_TOKEN_ALIAS_DEPTH_EXCEEDED` | error | model | model validation | A token alias chain exceeds the profile hop limit (RFC 0015). |
+| `MODEL_TOKEN_COLLECTION_ID_CONFLICT` | error | model | model validation | A token collection id is already used by another record (RFC 0015). |
+| `MODEL_TOKEN_COLLECTION_KEY_MISMATCH` | error | model | model validation | A token collection map key differs from the collection's embedded identity. |
+| `MODEL_TOKEN_COLLECTION_MEMBER_MISSING` | error | model | model validation | A token collection lists a token that does not exist. |
+| `MODEL_TOKEN_COLLECTION_MODES_EMPTY` | error | model | model validation | A token collection declares no modes. |
+| `MODEL_TOKEN_COLLECTION_NAME_EMPTY` | error | model | model validation | A token collection has an empty name. |
+| `MODEL_TOKEN_DEFAULT_MODE_MISSING` | error | model | model validation | A token collection's default mode is not one of its modes. |
 | `MODEL_TOKEN_KEY_MISMATCH` | error | model | model validation | A token map key differs from the token's embedded identity. |
 | `MODEL_TOKEN_MISSING` | error | model | model validation | A property references an absent token. |
+| `MODEL_TOKEN_MODE_ID_CONFLICT` | error | model | model validation | A token mode id is already used by another record. |
+| `MODEL_TOKEN_MODE_NAME_INVALID` | error | model | model validation | A token mode name is empty or duplicated within its collection. |
+| `MODEL_TOKEN_MODE_SELECTION_EMPTY` | error | model | model validation | An entity has an empty token mode selection map. |
+| `MODEL_TOKEN_MODE_SELECTION_ENTITY_MISSING` | error | model | model validation | A token mode selection names an entity that does not exist. |
+| `MODEL_TOKEN_MODE_SELECTION_INVALID` | error | model | model validation | An entity selects a mode or collection that does not exist. |
+| `MODEL_TOKEN_MODE_VALUE_INVALID` | error | model | model validation | A token has a value for its default mode or for a mode outside its collection. |
+| `MODEL_TOKEN_MULTIPLE_COLLECTIONS` | error | model | model validation | A token belongs to more than one collection. |
+| `MODEL_TOKEN_TYPE_MISMATCH` | error | model | model validation | A collection token value or alias does not match the token type. |
 | `RESOURCE_DIGEST_INVALID` | error | resource | model validation | An asset resource digest is not canonical SHA-256 identity text. |
 | `SNAPSHOT_FAILED` | error | harness | conformance trial | A requested trial snapshot could not be evaluated or rendered. |
 | `TEXT_FONT_BINDING_INVALID` | error | text | model validation | Requested, replacement and asset font identities are inconsistent. |
