@@ -17,8 +17,9 @@
 
 use nuif_css_tokens::{CssSource, CssTokenProfile, ModeScope};
 use nuif_figcraft::{
-    CommandStep, HostOptions, VariablesCorrespondence, VariablesPlan, VariablesSnapshot,
-    bind_results, import_snapshot_with, link_correspondence, parse_snapshot, plan_variables_with,
+    CommandStep, HostOptions, NodeCorrespondence, NodeSnapshot, VariablesCorrespondence,
+    VariablesPlan, VariablesSnapshot, bind_node_results, bind_results, import_nodes,
+    import_snapshot_with, link_correspondence, parse_snapshot, plan_nodes, plan_variables_with,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -315,7 +316,9 @@ fn trial(host: &Host) -> Result<Value, String> {
     let link_noop = plan_variables_with(&css.document, &linked_after, &link_bound, &link_options)
         .map_err(|e| error(&e))?;
 
-    let passed = create_hash_equal
+    let layers = layers(host)?;
+    let passed = layers["passed"] == json!(true)
+        && create_hash_equal
         && noop.steps.is_empty()
         && edit_ok
         && addition_ok
@@ -337,7 +340,189 @@ fn trial(host: &Host) -> Result<Value, String> {
             "passed": link_ok,
             "noop_plan_steps": link_noop.steps.len(),
         },
+        "layers": layers,
         "passed": passed,
+    }))
+}
+
+fn result_id(line: &Value) -> Option<String> {
+    let id = &line["result"]["id"];
+    id.as_u64()
+        .map(|id| id.to_string())
+        .or_else(|| id.as_str().map(str::to_owned))
+}
+
+fn node_snapshot(lines: &[Value]) -> NodeSnapshot {
+    NodeSnapshot {
+        roots: lines.iter().map(|line| line["result"].clone()).collect(),
+    }
+}
+
+/// Layer scenario: identity writes, host edit, duplicate repair, and a
+/// NUIF-side addition with reordering, all through the real CLI.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the layer scenario steps share host state"
+)]
+fn layers(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("layers.figcraft");
+    let build = vec![
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Card", "width": 200, "height": 120}),
+        ),
+        command(
+            "node.set",
+            json!({"ids": [{"$step": 0}], "layout": "vertical", "gap": 8, "padding": [12, 16, 12, 16], "crossAlign": "center", "fills": ["#FFFFFF"]}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "rectangle", "name": "Bar", "parent": {"$step": 0}, "width": 120, "height": 10}),
+        ),
+        command(
+            "node.set",
+            json!({"ids": [{"$step": 2}], "fills": ["#171717"], "sizingH": "fill"}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "ellipse", "name": "Dot", "parent": {"$step": 0}, "width": 12, "height": 12}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "text", "name": "Label", "parent": {"$step": 0}, "text": "Hello"}),
+        ),
+    ];
+    let created_lines = host.run("layers-build.json", &build, None, &file)?;
+    let card = result_id(&created_lines[0]).ok_or("no card id")?;
+    let card_ref: Value = card
+        .parse::<u64>()
+        .map_or_else(|_| json!(card), |id| json!(id));
+    let get = |id: &Value| command("node.get", json!({"id": id}));
+    let options = HostOptions::default();
+
+    let first = host.run("layers-get.json", &[get(&card_ref)], Some(&file), &file)?;
+    let imported = import_nodes(&node_snapshot(&first), &NodeCorrespondence::default())
+        .map_err(|e| error(&e))?;
+    let identity = plan_nodes(
+        &imported.document,
+        &node_snapshot(&first),
+        &imported.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = identity.steps.clone();
+    steps.push(get(&card_ref));
+    let applied = host.run("layers-identity.json", &steps, Some(&file), &file)?;
+    let after = node_snapshot(&applied[identity.steps.len()..]);
+    let reread = import_nodes(&after, &NodeCorrespondence::default()).map_err(|e| error(&e))?;
+    let identity_ok = reread.repaired.is_empty() && reread.document == imported.document;
+
+    host.run(
+        "layers-edit.json",
+        &[command("node.set", json!({"ids": [card_ref], "gap": 12}))],
+        Some(&file),
+        &file,
+    )?;
+    let edited = host.run(
+        "layers-edit-get.json",
+        &[get(&card_ref)],
+        Some(&file),
+        &file,
+    )?;
+    let host_edit =
+        import_nodes(&node_snapshot(&edited), &reread.correspondence).map_err(|e| error(&e))?;
+    let mut expected = imported.document.clone();
+    let card_entity = reread.correspondence.nodes[&card];
+    expected
+        .entities
+        .get_mut(&card_entity)
+        .ok_or("card entity")?
+        .authored
+        .layout
+        .gap = 12.0;
+    let edit_ok = host_edit.document == expected;
+
+    let duplicated = host.run(
+        "layers-duplicate.json",
+        &[command("edit.duplicate", json!({"ids": [card_ref]}))],
+        Some(&file),
+        &file,
+    )?;
+    let copy = duplicated[0]["result"]["ids"][0].clone();
+    let both = host.run(
+        "layers-both.json",
+        &[get(&card_ref), get(&copy)],
+        Some(&file),
+        &file,
+    )?;
+    let with_copy =
+        import_nodes(&node_snapshot(&both), &host_edit.correspondence).map_err(|e| error(&e))?;
+    let repair = plan_nodes(
+        &with_copy.document,
+        &node_snapshot(&both),
+        &with_copy.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = repair.steps.clone();
+    steps.push(get(&card_ref));
+    steps.push(get(&copy));
+    let repaired = host.run("layers-repair.json", &steps, Some(&file), &file)?;
+    let repaired_snapshot = node_snapshot(&repaired[repair.steps.len()..]);
+    let clean =
+        import_nodes(&repaired_snapshot, &NodeCorrespondence::default()).map_err(|e| error(&e))?;
+    let duplicate_ok = with_copy.repaired.len() == 4
+        && clean.repaired.is_empty()
+        && clean.document == with_copy.document;
+
+    let mut target = clean.document.clone();
+    let footer = nuif_core::EntityId::new(0x00f0_07e7);
+    let mut entity = nuif_core::Entity::new(
+        footer,
+        nuif_core::EntityKind::Shape(nuif_core::ShapeKind::Rectangle),
+    );
+    entity.name = Some("Footer".to_owned());
+    entity.authored.width = nuif_core::SizeIntent::Fixed(40.0);
+    entity.authored.height = nuif_core::SizeIntent::Fixed(4.0);
+    target.entities.insert(footer, entity);
+    let children = &mut target
+        .entities
+        .get_mut(&card_entity)
+        .ok_or("card entity")?
+        .children;
+    children.insert(0, footer);
+    let addition = plan_nodes(&target, &repaired_snapshot, &clean.correspondence, &options)
+        .map_err(|e| error(&e))?;
+    let mut steps = addition.steps.clone();
+    steps.push(get(&card_ref));
+    steps.push(get(&copy));
+    let added = host.run("layers-add.json", &steps, Some(&file), &file)?;
+    let results: Vec<Option<String>> = added[..addition.steps.len()]
+        .iter()
+        .map(result_id)
+        .collect();
+    let bound = bind_node_results(&addition, &results).map_err(|e| error(&e))?;
+    let final_snapshot = node_snapshot(&added[addition.steps.len()..]);
+    let final_import = import_nodes(&final_snapshot, &bound).map_err(|e| error(&e))?;
+    let noop = plan_nodes(
+        &target,
+        &final_snapshot,
+        &final_import.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let addition_ok = final_import.document == target && noop.steps.is_empty();
+
+    Ok(json!({
+        "identity_steps": identity.steps.len(),
+        "identity_ok": identity_ok,
+        "host_edit_ok": edit_ok,
+        "duplicate_repaired": with_copy.repaired.len(),
+        "duplicate_ok": duplicate_ok,
+        "addition_steps": addition.steps.len(),
+        "addition_ok": addition_ok,
+        "passed": identity_ok && edit_ok && duplicate_ok && addition_ok,
     }))
 }
 

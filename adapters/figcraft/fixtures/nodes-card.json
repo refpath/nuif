@@ -1,0 +1,209 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 120.0,
+        "width": 200.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 168.0,
+            "x": 16.0,
+            "y": 12.0
+          },
+          "fills": [
+            {
+              "color": "#171717",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 3,
+          "name": "Bar",
+          "sizing": {
+            "horizontal": "fill",
+            "vertical": "fixed"
+          },
+          "type": "RECTANGLE",
+          "width": 168.0,
+          "x": 16.0,
+          "y": 12.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 12.0,
+            "width": 12.0,
+            "x": 94.0,
+            "y": 30.0
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 12.0,
+          "id": 4,
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "ELLIPSE",
+          "width": 12.0,
+          "x": 94.0,
+          "y": 30.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 0.0,
+            "width": 0.0,
+            "x": 100.0,
+            "y": 50.0
+          },
+          "clip": true,
+          "height": 0.0,
+          "id": 5,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "Row",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "FRAME",
+          "width": 0.0,
+          "x": 100.0,
+          "y": 50.0
+        },
+        {
+          "absolute": true,
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 180.0,
+            "y": 4.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "cornerRadius": 4.0,
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 6,
+          "name": "Badge",
+          "opacity": 0.5,
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "RECTANGLE",
+          "width": 8.0,
+          "x": 180.0,
+          "y": 4.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 29.0,
+            "x": 85.5,
+            "y": 58.0
+          },
+          "characters": "Hello",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 7,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 29.0,
+          "x": 85.5,
+          "y": 58.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 120.0,
+      "id": 2,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "center",
+        "crossGap": 10.0,
+        "gap": 8.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "vertical",
+        "padding": [
+          12.0,
+          16.0,
+          12.0,
+          16.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "FRAME",
+      "width": 200.0,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ]
+}

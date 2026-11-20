@@ -602,3 +602,243 @@ fn library_copies_are_read_only() {
     let message = format!("{refused:?}");
     assert!(message.contains("library copy"), "{message}");
 }
+
+const NODES: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-card.json");
+
+fn node_fixture() -> NodeSnapshot {
+    parse_node_snapshot(NODES.as_bytes()).unwrap()
+}
+
+fn entity_named<'a>(document: &'a Document, name: &str) -> &'a nuif_core::Entity {
+    document
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("entity {name}"))
+}
+
+fn identity_node_results(plan: &NodePlan) -> Vec<Option<String>> {
+    let created: BTreeMap<usize, &String> =
+        plan.created.iter().map(|(step, id)| (*step, id)).collect();
+    (0..plan.steps.len())
+        .map(|step| created.get(&step).map(|id| (*id).clone()))
+        .collect()
+}
+
+#[test]
+fn captured_layer_tree_imports_with_independent_expected_values() {
+    use nuif_core::{Align, EntityKind, FlowDirection, LayoutFamily, ShapeKind, SizeIntent};
+    let imported = import_nodes(&node_fixture(), &NodeCorrespondence::default()).unwrap();
+    let document = &imported.document;
+    assert_eq!(document.entities.len(), 6);
+    let card = entity_named(document, "Card");
+    assert_eq!(card.kind, EntityKind::Container);
+    assert_eq!(card.authored.layout.family, LayoutFamily::Stack);
+    assert_eq!(card.authored.layout.direction, FlowDirection::Column);
+    assert_eq!(card.authored.layout.gap, 8.0);
+    assert_eq!(card.authored.layout.padding.left, 16.0);
+    assert_eq!(card.authored.layout.align, Align::Center);
+    assert_eq!(card.authored.width, SizeIntent::Fixed(200.0));
+    let bar = entity_named(document, "Bar");
+    assert_eq!(bar.kind, EntityKind::Shape(ShapeKind::Rectangle));
+    assert_eq!(bar.authored.width, SizeIntent::Fill);
+    assert_eq!(bar.authored.fill.unwrap().red, 23.0 / 255.0);
+    assert_eq!(
+        entity_named(document, "Row").authored.width,
+        SizeIntent::Auto
+    );
+    assert!(matches!(
+        entity_named(document, "Label").kind,
+        EntityKind::Unknown(_)
+    ));
+    assert_eq!(card.children.len(), 5);
+    assert_eq!(imported.repaired.len(), 6);
+    let unsupported: BTreeSet<&str> = imported
+        .report
+        .fidelity
+        .iter()
+        .filter(|entry| matches!(entry.status, Fidelity::Unsupported { .. }))
+        .map(|entry| entry.pointer.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(
+        unsupported,
+        BTreeSet::from(["absolute", "clip", "cornerRadius", "opacity"])
+    );
+}
+
+#[test]
+fn layer_plans_write_identity_update_create_and_reorder() {
+    use nuif_core::{EntityKind, ShapeKind, SizeIntent};
+    let snapshot = node_fixture();
+    let first = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let document = first.document.clone();
+
+    let identity = plan_nodes(
+        &document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(identity.steps.len(), 6);
+    assert!(
+        identity
+            .steps
+            .iter()
+            .all(|step| step.params.get("pluginData").is_some())
+    );
+    let after = simulate_node_plan(&snapshot, &identity).unwrap();
+    let reread = import_nodes(&after, &NodeCorrespondence::default()).unwrap();
+    assert_eq!(reread.repaired, Vec::<String>::new());
+    assert_eq!(reread.document, document);
+    assert_eq!(
+        plan_nodes(
+            &document,
+            &after,
+            &reread.correspondence,
+            &HostOptions::default()
+        )
+        .unwrap()
+        .steps,
+        []
+    );
+
+    let mut edited = document.clone();
+    let card = entity_named(&edited, "Card").id;
+    let bar = entity_named(&edited, "Bar").id;
+    let dot = entity_named(&edited, "Dot").id;
+    edited.entities.get_mut(&card).unwrap().authored.layout.gap = 12.0;
+    edited.entities.get_mut(&bar).unwrap().authored.fill = None;
+    let footer = EntityId::new(4_242);
+    let mut entity = nuif_core::Entity::new(footer, EntityKind::Shape(ShapeKind::Rectangle));
+    entity.name = Some("Footer".to_owned());
+    entity.authored.width = SizeIntent::Fixed(40.0);
+    entity.authored.height = SizeIntent::Fixed(4.0);
+    edited.entities.insert(footer, entity);
+    let children = &mut edited.entities.get_mut(&card).unwrap().children;
+    children.push(footer);
+    children.swap(0, 1);
+    assert_eq!(children[0], dot);
+    let plan = plan_nodes(
+        &edited,
+        &after,
+        &reread.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert!(commands.contains(&"node.create"));
+    assert!(commands.contains(&"node.reorder"));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| **command == "node.set")
+            .count(),
+        2
+    );
+    let bound = bind_node_results(&plan, &identity_node_results(&plan)).unwrap();
+    assert_eq!(
+        bound
+            .nodes
+            .values()
+            .filter(|entity| **entity == footer)
+            .count(),
+        1
+    );
+}
+
+fn renumber(node: &mut Value, next: &mut u64) {
+    node["id"] = json!(*next);
+    *next += 1;
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            renumber(child, next);
+        }
+    }
+}
+
+#[test]
+fn duplicated_identity_is_repaired_and_opaque_layers_are_protected() {
+    let snapshot = node_fixture();
+    let first = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let identity = plan_nodes(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let mut host = simulate_node_plan(&snapshot, &identity).unwrap();
+    // A designer duplicates the card: every layer keeps its pluginData.
+    let mut copy = host.roots[0].clone();
+    let mut next = 100;
+    renumber(&mut copy, &mut next);
+    host.roots.push(copy);
+    let imported = import_nodes(&host, &NodeCorrespondence::default()).unwrap();
+    assert_eq!(imported.repaired.len(), 6);
+    assert!(
+        imported
+            .repaired
+            .iter()
+            .all(|id| id.parse::<u64>().unwrap() >= 100)
+    );
+    assert_eq!(imported.document.entities.len(), 12);
+
+    let mut changed = first.document.clone();
+    let label = entity_named(&changed, "Label").id;
+    changed.entities.get_mut(&label).unwrap().name = Some("Caption".to_owned());
+    assert!(matches!(
+        plan_nodes(
+            &changed,
+            &snapshot,
+            &first.correspondence,
+            &HostOptions::default()
+        ),
+        Err(AdapterError::UnsupportedHostChange(_))
+    ));
+    let mut changed = first.document.clone();
+    if let nuif_core::EntityKind::Unknown(unknown) =
+        &mut changed.entities.get_mut(&label).unwrap().kind
+    {
+        unknown.payload.bytes = b"{}".to_vec();
+    }
+    assert!(matches!(
+        plan_nodes(
+            &changed,
+            &snapshot,
+            &first.correspondence,
+            &HostOptions::default()
+        ),
+        Err(AdapterError::UnsupportedHostChange(_))
+    ));
+
+    let mut removed = first.document.clone();
+    let dot = entity_named(&removed, "Dot").id;
+    removed.entities.remove(&dot);
+    let card = entity_named(&removed, "Card").id;
+    removed
+        .entities
+        .get_mut(&card)
+        .unwrap()
+        .children
+        .retain(|child| *child != dot);
+    assert!(matches!(
+        plan_nodes(
+            &removed,
+            &snapshot,
+            &first.correspondence,
+            &HostOptions::default()
+        ),
+        Err(AdapterError::UnsupportedHostChange(_))
+    ));
+    let deleting = HostOptions {
+        allow_deletions: true,
+        ..HostOptions::default()
+    };
+    let plan = plan_nodes(&removed, &snapshot, &first.correspondence, &deleting).unwrap();
+    assert!(plan.steps.iter().any(|step| step.command == "edit.delete"));
+}

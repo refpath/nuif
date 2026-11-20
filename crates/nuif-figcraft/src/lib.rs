@@ -45,7 +45,14 @@ pub const DIMENSION_SCOPES: &[&str] = &[
 /// Scopes written when a plan creates a `dimension` variable.
 pub const CREATED_DIMENSION_SCOPES: &[&str] = &["CORNER_RADIUS", "WIDTH_HEIGHT", "GAP"];
 
+mod nodes;
 mod plan;
+
+pub use nodes::{
+    ImportedNodes, MAX_NODE_SNAPSHOT_BYTES, MAX_NODES, NODES_PROFILE_NAME, NUIF_ID_KEY,
+    NodeCorrespondence, NodePlan, NodeSnapshot, OPAQUE_NAMESPACE, bind_node_results, import_nodes,
+    parse_node_snapshot, plan_nodes, simulate_node_plan,
+};
 
 pub use plan::{
     CommandStep, VariablesPlan, bind_results, is_library_id, plan_variables, plan_variables_with,
