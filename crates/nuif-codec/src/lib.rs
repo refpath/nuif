@@ -771,6 +771,43 @@ mod tests {
         document
     }
 
+    #[test]
+    fn canonical_text_reals_round_trip_bit_exactly() {
+        // Shortest decimal text must decode to the same binary64 value; the
+        // default serde_json float parser is off by one ulp for 47 of these.
+        let mut document = document();
+        for byte in 0..=255_u8 {
+            let id = EntityId::new(1_000 + u128::from(byte));
+            document.tokens.insert(
+                id,
+                nuif_core::Token {
+                    id,
+                    name: format!("t{byte}"),
+                    value: PropertyValue::Real(f64::from(byte) / 255.0),
+                },
+            );
+        }
+        document.tokens.insert(
+            EntityId::new(999),
+            nuif_core::Token {
+                id: EntityId::new(999),
+                name: "tenth".to_owned(),
+                value: PropertyValue::Real(0.1 + 0.2),
+            },
+        );
+        let encoded = CanonicalText.encode(&document).unwrap();
+        let decoded = CanonicalText.decode(&encoded).unwrap();
+        for (id, token) in &document.tokens {
+            let (PropertyValue::Real(expected), PropertyValue::Real(observed)) =
+                (&token.value, &decoded.tokens[id].value)
+            else {
+                panic!("real token values stay real");
+            };
+            assert_eq!(expected.to_bits(), observed.to_bits(), "{}", token.name);
+        }
+        assert_eq!(CanonicalText.encode(&decoded).unwrap(), encoded);
+    }
+
     struct InterruptedReader<'a> {
         remaining: &'a [u8],
         interrupt: bool,
