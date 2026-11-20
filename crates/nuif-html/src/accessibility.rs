@@ -327,10 +327,11 @@ fn text_entity(id: u128, content: &str) -> Entity {
     entity.authored.text = Some(TextContent {
         content: content.to_owned(),
         font: "fixture-font".to_owned(),
-        font_sha256: "0".repeat(64),
+        font_sha256: Some("0".repeat(64)),
         font_asset: None,
         size: 16.0,
-        line_height: 20.0,
+        line_height: Some(20.0),
+        style: nuif_core::TextStyle::default(),
     });
     entity
 }
@@ -720,10 +721,11 @@ mod tests {
             .text = Some(nuif_core::TextContent {
             content: "  Receive\n  updates  ".to_owned(),
             font: "fixture-font".to_owned(),
-            font_sha256: "0".repeat(64),
+            font_sha256: Some("0".repeat(64)),
             font_asset: None,
             size: 16.0,
-            line_height: 20.0,
+            line_height: Some(20.0),
+            style: nuif_core::TextStyle::default(),
         });
         let mut checkbox = Entity::new(EntityId::new(3), EntityKind::Container);
         checkbox.semantics.role = Some("checkbox".to_owned());
@@ -770,10 +772,11 @@ mod tests {
         label.authored.text = Some(nuif_core::TextContent {
             content: "Other".to_owned(),
             font: "fixture-font".to_owned(),
-            font_sha256: "0".repeat(64),
+            font_sha256: Some("0".repeat(64)),
             font_asset: None,
             size: 16.0,
-            line_height: 20.0,
+            line_height: Some(20.0),
+            style: nuif_core::TextStyle::default(),
         });
         ambiguous.roots.push(label.id);
         ambiguous.entities.insert(label.id, label);

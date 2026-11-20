@@ -654,7 +654,7 @@ impl EditorDriver {
                             "text" => text.content = value,
                             "font_size" => text.size = parse_finite_number(&label, &value)?,
                             "line_height" => {
-                                text.line_height = parse_finite_number(&label, &value)?;
+                                text.line_height = Some(parse_finite_number(&label, &value)?);
                             }
                             _ => unreachable!(),
                         }
@@ -908,7 +908,8 @@ fn text_accessibility_nodes(entity: &Entity) -> Vec<AccessibilityNode> {
         (
             AccessibilityRole::SpinButton,
             "line_height",
-            text.line_height.to_string(),
+            text.line_height
+                .map_or_else(String::new, |value| value.to_string()),
         ),
     ]
     .into_iter()

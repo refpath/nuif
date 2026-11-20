@@ -862,7 +862,7 @@ fn render_shape(
                     "font": text.font,
                     "font-sha256": text.font_sha256,
                     "size": number(text.size),
-                    "line-height": number(text.line_height),
+                    "line-height": number(text.line_height.unwrap_or_default()),
                 }
             }),
         );
@@ -1168,10 +1168,11 @@ fn parse_shape(
         entity.authored.text = Some(TextContent {
             content: raw_string(content, &member.name)?,
             font,
-            font_sha256,
+            font_sha256: Some(font_sha256),
             font_asset: None,
             size,
-            line_height,
+            line_height: Some(line_height),
+            style: nuif_core::TextStyle::default(),
         });
         for (raw_value, suffix, kind) in [
             (content, "/authored/text/content", FieldKind::TextContent),
@@ -1578,7 +1579,9 @@ fn field_value(document: &Document, field: &FieldRecord) -> Result<Vec<u8>, Adap
         FieldKind::TextFont => serde_json::to_string(&text(entity)?.font),
         FieldKind::TextFontHash => serde_json::to_string(&text(entity)?.font_sha256),
         FieldKind::TextSize => serde_json::to_string(&number(text(entity)?.size)),
-        FieldKind::TextLineHeight => serde_json::to_string(&number(text(entity)?.line_height)),
+        FieldKind::TextLineHeight => {
+            serde_json::to_string(&number(text(entity)?.line_height.unwrap_or_default()))
+        }
     }
     .map_err(|error| AdapterError::Json {
         member: field.member.clone(),

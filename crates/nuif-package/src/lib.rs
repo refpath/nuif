@@ -1422,6 +1422,7 @@ mod tests {
                         ("license.expression".to_owned(), "CC0-1.0".to_owned()),
                         ("license.embedding_review".to_owned(), "approved".to_owned()),
                     ]),
+                    face: None,
                 }),
             },
         );

@@ -1123,10 +1123,11 @@ mod tests {
                         value: Some(TextContent {
                             content: "Editable".to_owned(),
                             font: "Ahem".to_owned(),
-                            font_sha256: "0".repeat(64),
+                            font_sha256: Some("0".repeat(64)),
                             font_asset: None,
                             size: 16.0,
-                            line_height: 20.0,
+                            line_height: Some(20.0),
+                            style: nuif_core::TextStyle::default(),
                         }),
                     },
                 ],

@@ -135,7 +135,7 @@ fn edited_document(before: &nuif_core::Document) -> nuif_core::Document {
     let text = text.authored.text.as_mut().unwrap();
     "Edited <Svelte> & {source}".clone_into(&mut text.content);
     text.size = 20.0;
-    text.line_height = 28.0;
+    text.line_height = Some(28.0);
     after
 }
 

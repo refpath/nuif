@@ -413,9 +413,9 @@ fn render_entity_html(
     if let Some(text) = &entity.authored.text {
         let style = TextStyle {
             font: text.font.clone(),
-            font_sha256: text.font_sha256.clone(),
+            font_sha256: text.font_sha256.clone().unwrap_or_default(),
             size: text.size,
-            line_height: text.line_height,
+            line_height: text.line_height.unwrap_or_default(),
         };
         write!(
             source,
@@ -661,10 +661,11 @@ fn build_entities(
             entity.authored.text = Some(TextContent {
                 content: raw.text.value.clone(),
                 font: parsed.font,
-                font_sha256: parsed.font_sha256,
+                font_sha256: Some(parsed.font_sha256),
                 font_asset: None,
                 size: parsed.size,
-                line_height: parsed.line_height,
+                line_height: Some(parsed.line_height),
+                style: nuif_core::TextStyle::default(),
             });
             entity_mapped(
                 correspondences,
@@ -1208,6 +1209,10 @@ fn parse_fill(value: &str, id: EntityId) -> Result<Option<Color>, AdapterError> 
     }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the v0 deny-list names every unmapped model field in one place"
+)]
 fn v0_profile_issues(document: &Document) -> Vec<FidelityEntry> {
     let mut issues = validate(document)
         .into_iter()
@@ -1229,6 +1234,23 @@ fn v0_profile_issues(document: &Document) -> Vec<FidelityEntry> {
                     .to_owned(),
             },
         });
+    }
+    for entity in document.entities.values() {
+        if entity
+            .authored
+            .text
+            .as_ref()
+            .is_some_and(nuif_core::text_uses_style)
+        {
+            issues.push(FidelityEntry {
+                target: CorrespondenceTarget::Entity { id: entity.id },
+                pointer: format!("/entities/{}/authored/text", entity.id),
+                status: Fidelity::Unsupported {
+                    reason: "linked fonts and text style (RFC 0017) are outside nuif-html-css-v0"
+                        .to_owned(),
+                },
+            });
+        }
     }
     if !document.assets.is_empty() {
         issues.push(unsupported(

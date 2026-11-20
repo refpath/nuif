@@ -150,9 +150,9 @@ fn render_text(entity: &Entity, output: &mut String) {
         number(fixed(&entity.authored.width)),
         number(fixed(&entity.authored.height)),
         escape_attribute(&text.font),
-        escape_attribute(&text.font_sha256),
+        escape_attribute(text.font_sha256.as_deref().unwrap_or_default()),
         number(text.size),
-        number(text.line_height),
+        number(text.line_height.unwrap_or_default()),
         fill(entity.authored.fill),
         escape_text(&text.content)
     )

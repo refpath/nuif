@@ -469,6 +469,7 @@ fn candidate_asset_trial(fixture: &Fixture, inspection: &VariableFontInspection)
                 ("license.expression".to_owned(), "OFL-1.1".to_owned()),
                 ("license.embedding_review".to_owned(), "approved".to_owned()),
             ]),
+            face: None,
         }),
     };
     let result = validate_variable_font_asset_candidate(&asset, fixture.bytes);

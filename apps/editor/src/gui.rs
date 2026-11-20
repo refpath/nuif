@@ -989,11 +989,15 @@ impl Driver {
                     ))
                     .with_fixed_spacer(7.px())
                     .with_fixed(label("Line height · px", 11.0, TEXT, false))
-                    .with_fixed(self.inspector_input(
-                        InspectorField::LineHeight(entity_id),
-                        &text.line_height.to_string(),
-                        "Line height",
-                    ))
+                    .with_fixed(
+                        self.inspector_input(
+                            InspectorField::LineHeight(entity_id),
+                            &text
+                                .line_height
+                                .map_or_else(String::new, |value| value.to_string()),
+                            "Line height",
+                        ),
+                    )
                     .with_fixed_spacer(18.px());
             }
 
@@ -1916,10 +1920,11 @@ impl Driver {
             entity.authored.text = Some(TextContent {
                 content: "Text".to_owned(),
                 font: nuif_text::PINNED_FONT_NAME.to_owned(),
-                font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+                font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
                 font_asset: None,
                 size: 24.0,
-                line_height: 28.0,
+                line_height: Some(28.0),
+                style: nuif_core::TextStyle::default(),
             });
             entity.authored.fill = Some(color(0.1, 0.1, 0.12, 1.0));
         }
@@ -2279,7 +2284,7 @@ impl Driver {
                         .text
                         .as_mut()
                         .ok_or_else(|| "selected entity has no text content".to_owned())?;
-                    text.line_height = value;
+                    text.line_height = Some(value);
                     text_changed = true;
                     Ok(())
                 }),

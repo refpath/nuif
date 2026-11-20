@@ -691,10 +691,11 @@ fn browser_entity(
         text: node.text.as_ref().map(|content| TextContent {
             content: content.clone(),
             font: "Ahem substituted capture baseline".to_owned(),
-            font_sha256: PINNED_FONT_SHA256.to_owned(),
+            font_sha256: Some(PINNED_FONT_SHA256.to_owned()),
             font_asset: None,
             size: 16.0,
-            line_height: 20.0,
+            line_height: Some(20.0),
+            style: nuif_core::TextStyle::default(),
         }),
         image: None,
         responsive: Vec::new(),
@@ -1085,10 +1086,11 @@ fn screenshot_proposal(
         entity.authored.text = Some(TextContent {
             content: span.text.clone(),
             font: "Ahem substituted screenshot baseline".to_owned(),
-            font_sha256: PINNED_FONT_SHA256.to_owned(),
+            font_sha256: Some(PINNED_FONT_SHA256.to_owned()),
             font_asset: None,
             size: (span.bounds.height * 0.8).max(1.0),
-            line_height: span.bounds.height.max(1.0),
+            line_height: Some(span.bounds.height.max(1.0)),
+            style: nuif_core::TextStyle::default(),
         });
         operations.push(Operation::Insert {
             parent: Some(root_id),

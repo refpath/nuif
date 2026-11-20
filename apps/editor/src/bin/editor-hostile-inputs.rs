@@ -388,10 +388,11 @@ fn editor_fixture() -> Document {
     text.authored.text = Some(TextContent {
         content: "Hostile trial".to_owned(),
         font: nuif_text::PINNED_FONT_NAME.to_owned(),
-        font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+        font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
         font_asset: None,
         size: 16.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
     document.roots.push(surface_id);
     document.entities.insert(surface_id, surface);

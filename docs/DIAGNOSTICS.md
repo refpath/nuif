@@ -91,13 +91,20 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `MODEL_TOKEN_TYPE_MISMATCH` | error | model | model validation | A collection token value or alias does not match the token type. |
 | `RESOURCE_DIGEST_INVALID` | error | resource | model validation | An asset resource digest is not canonical SHA-256 identity text. |
 | `SNAPSHOT_FAILED` | error | harness | conformance trial | A requested trial snapshot could not be evaluated or rendered. |
+| `TEXT_COLOR_NOT_CANONICAL` | error | text | model validation | A text declares opaque black explicitly; the default colour is omitted (RFC 0017). |
+| `TEXT_COLOR_OUT_OF_RANGE` | error | text | model validation | A text colour channel is non-finite or outside the inclusive zero-to-one range (RFC 0017). |
 | `TEXT_FONT_BINDING_INVALID` | error | text | model validation | Requested, replacement and asset font identities are inconsistent. |
 | `TEXT_FONT_HASH_INVALID` | error | text | model validation | A text font hash is not 64 lowercase hexadecimal digits. |
+| `TEXT_FONT_LINKED` | warning | text | layout evaluation | A name-only font has no bound bytes; layout uses the nuif-text-estimate-0 estimate (RFC 0017). |
 | `TEXT_FONT_NOT_PINNED` | warning | text | layout evaluation | The requested exact font is absent from the evaluation context. |
 | `TEXT_FONT_SUBSTITUTED` | warning | text | layout evaluation | Layout uses an explicit replacement font present in the evaluation context. |
 | `TEXT_FONT_SUBSTITUTE_NOT_PINNED` | warning | text | layout evaluation | The declared replacement font is absent from the evaluation context. |
 | `TEXT_FONT_UNAVAILABLE` | warning | text | layout evaluation | The bound font asset explicitly declares the resource unavailable. |
+| `TEXT_LINE_HEIGHT_AMBIGUOUS` | error | text | model validation | A text declares both or neither of an absolute line height and a line-height rule (RFC 0017). |
+| `TEXT_LINE_HEIGHT_ESTIMATED` | warning | text | layout evaluation | A font-metrics line height uses the 1.2 em estimate because face metrics are not read (RFC 0017). |
+| `TEXT_LINE_HEIGHT_RULE_INVALID` | error | text | model validation | A percent line-height rule is non-finite or not positive (RFC 0017). |
 | `TEXT_METRICS_INVALID` | error | text | model validation | Text size or line height is not finite and positive. |
+| `TEXT_WRAP_NOT_EVALUATED` | warning | text | layout evaluation | Word wrapping is stored but evaluated without soft breaks (RFC 0017). |
 | `TRIAL_APPLY_FAILED` | error | harness | conformance trial | A generated semantic patch failed atomic application. |
 | `TRIAL_CBOR_ENCODE_FAILED` | error | harness | conformance trial | The trial document could not be encoded as deterministic CBOR. |
 | `TRIAL_CBOR_FIXPOINT_FAILED` | error | harness | conformance trial | Deterministic CBOR did not reach an exact decode-encode fixpoint. |

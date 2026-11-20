@@ -120,11 +120,14 @@ fn render_entity(
                     "{indent}<span data-nuif-id=\"{}\" data-nuif-kind=\"text\" data-nuif-name=\"{}\" data-nuif-font-sha256=\"{}\" style={{{{ width: \"100%\", fontFamily: {}, fontSize: {}, lineHeight: {} }}}}>{}</span>\n",
                     entity.id,
                     escape_jsx_attribute(entity.name.as_deref().expect("profile requires name")),
-                    text.font_sha256,
+                    text.font_sha256.as_deref().unwrap_or_default(),
                     serde_json::to_string(&text.font).expect("font string serializes"),
                     number(text.size),
-                    serde_json::to_string(&format!("{}px", number(text.line_height)))
-                        .expect("line height string serializes"),
+                    serde_json::to_string(&format!(
+                        "{}px",
+                        number(text.line_height.unwrap_or_default())
+                    ))
+                    .expect("line height string serializes"),
                     escape_jsx_text(&text.content),
                 ),
             );

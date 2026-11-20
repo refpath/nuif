@@ -44,10 +44,11 @@ pub fn profile_fixture() -> Document {
     text.authored.text = Some(TextContent {
         content: "Portable authored intent".to_owned(),
         font: nuif_text::PINNED_FONT_NAME.to_owned(),
-        font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+        font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
         font_asset: None,
         size: 18.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
 
     document.roots.push(root_id);
@@ -185,9 +186,10 @@ fn text_issues(entity: &Entity, issues: &mut Vec<FidelityEntry>) {
         return;
     };
     if !text.size.is_finite()
-        || !text.line_height.is_finite()
+        || !text.line_height.is_some_and(f64::is_finite)
+        || !text.style.is_default()
         || text.font != nuif_text::PINNED_FONT_NAME
-        || text.font_sha256 != nuif_text::PINNED_FONT_SHA256
+        || text.font_sha256.as_deref() != Some(nuif_text::PINNED_FONT_SHA256)
         || text.font_asset.is_some()
     {
         unsupported_entity(

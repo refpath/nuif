@@ -389,10 +389,11 @@ impl ParseState {
         entity.authored.text = Some(TextContent {
             content,
             font,
-            font_sha256,
+            font_sha256: Some(font_sha256),
             font_asset: None,
             size,
-            line_height,
+            line_height: Some(line_height),
+            style: nuif_core::TextStyle::default(),
         });
         entity.authored.fill = self.fill_attribute(node, entity.id)?;
         Ok(())

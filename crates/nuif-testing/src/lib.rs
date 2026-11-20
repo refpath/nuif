@@ -287,10 +287,11 @@ pub fn responsive_card_fixture() -> Document {
     copy.authored.text = Some(TextContent {
         content: "Portable authored intent".to_owned(),
         font: nuif_text::PINNED_FONT_NAME.to_owned(),
-        font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+        font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
         font_asset: None,
         size: 18.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
 
     let mut button_component = Entity::new(BUTTON_COMPONENT, EntityKind::Component);
@@ -482,6 +483,7 @@ pub fn static_font_package_fixture() -> NuifPackage {
                     ("license.expression".to_owned(), "CC0-1.0".to_owned()),
                     ("license.embedding_review".to_owned(), "approved".to_owned()),
                 ]),
+                face: None,
             }),
         },
     );
@@ -556,6 +558,7 @@ pub fn variable_font_package_fixture(location: VariableFontFixtureLocation) -> N
                     ("license.expression".to_owned(), "OFL-1.1".to_owned()),
                     ("license.embedding_review".to_owned(), "approved".to_owned()),
                 ]),
+                face: None,
             }),
         },
     );
@@ -565,10 +568,11 @@ pub fn variable_font_package_fixture(location: VariableFontFixtureLocation) -> N
     text.authored.text = Some(TextContent {
         content: "AHfixÅé".to_owned(),
         font: "Noto Sans".to_owned(),
-        font_sha256: VARIABLE_FONT_FIXTURE_SHA256.to_owned(),
+        font_sha256: Some(VARIABLE_FONT_FIXTURE_SHA256.to_owned()),
         font_asset: Some(VARIABLE_FONT_FIXTURE_ASSET),
         size: 64.0,
-        line_height: 80.0,
+        line_height: Some(80.0),
+        style: nuif_core::TextStyle::default(),
     });
     package.document.roots.push(VARIABLE_FONT_FIXTURE_TEXT);
     package
@@ -638,10 +642,11 @@ pub fn performance_fixture(entity_count: usize, mixed_text: bool) -> Document {
             entity.authored.text = Some(TextContent {
                 content: format!("NUIF {index}"),
                 font: nuif_text::PINNED_FONT_NAME.to_owned(),
-                font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+                font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
                 font_asset: None,
                 size: 14.0,
-                line_height: 20.0,
+                line_height: Some(20.0),
+                style: nuif_core::TextStyle::default(),
             });
         }
         root.children.push(id);

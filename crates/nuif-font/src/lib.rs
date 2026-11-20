@@ -2102,6 +2102,7 @@ mod tests {
                 ("opentype.fs_type".to_owned(), "0x0000".to_owned()),
                 ("license.expression".to_owned(), "CC0-1.0".to_owned()),
             ]),
+            face: None,
         };
         let asset = Asset {
             schema_version: nuif_core::CURRENT_SCHEMA_VERSION,

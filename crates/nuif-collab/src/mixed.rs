@@ -24,6 +24,10 @@ pub const PROFILE_NAME: &str = "nuif-collab-mixed-0";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "operation")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a serialized wire envelope; boxing the property operation would change its API"
+)]
 pub enum MixedOperation {
     Property(Operation),
     Structure(StructuralOperation),

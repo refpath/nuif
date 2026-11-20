@@ -544,10 +544,11 @@ fn map_text(node: &SnapshotNode, entity: &mut Entity) -> Result<(), AdapterError
             entity.authored.text = Some(TextContent {
                 content: text.characters.clone(),
                 font: text.font_family.clone(),
-                font_sha256: text.font_sha256.clone(),
+                font_sha256: Some(text.font_sha256.clone()),
                 font_asset: None,
                 size: text.font_size,
-                line_height: text.line_height,
+                line_height: Some(text.line_height),
+                style: nuif_core::TextStyle::default(),
             });
         }
         (HostNodeKind::Text, None) => {
@@ -1021,21 +1022,23 @@ fn export_text(entity: &Entity, report: &mut HostAdapterReport) -> Option<HostTe
     match (&entity.kind, &entity.authored.text) {
         (EntityKind::Text, Some(text))
             if text.font == nuif_text::PINNED_FONT_NAME
-                && text.font_sha256 == nuif_text::PINNED_FONT_SHA256
+                && text.font_sha256.as_deref() == Some(nuif_text::PINNED_FONT_SHA256)
                 && text.font_asset.is_none()
                 && text.size.is_finite()
                 && text.size > 0.0
-                && text.line_height.is_finite()
-                && text.line_height > 0.0
+                && text
+                    .line_height
+                    .is_some_and(|line_height| line_height.is_finite() && line_height > 0.0)
+                && text.style.is_default()
                 && text.content.encode_utf16().count() <= MAX_TEXT_UTF16 =>
         {
             Some(HostText {
                 characters: text.content.clone(),
                 font_family: text.font.clone(),
                 font_style: "Regular".to_owned(),
-                font_sha256: text.font_sha256.clone(),
+                font_sha256: text.font_sha256.clone().unwrap_or_default(),
                 font_size: text.size,
-                line_height: text.line_height,
+                line_height: text.line_height.unwrap_or_default(),
             })
         }
         (EntityKind::Text, _) => {
@@ -1162,10 +1165,11 @@ pub fn profile_fixture() -> Document {
     text.authored.text = Some(TextContent {
         content: "NUIF Figma snapshot".to_owned(),
         font: nuif_text::PINNED_FONT_NAME.to_owned(),
-        font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+        font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
         font_asset: None,
         size: 16.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
     document.roots.push(surface_id);
     for entity in [surface, rectangle, text] {

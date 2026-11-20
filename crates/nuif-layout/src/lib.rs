@@ -219,6 +219,10 @@ fn layout_entity(
     layout_children(document, entity, rect, context, snapshot, resolved);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "each font binding state maps to one diagnostic in one place"
+)]
 fn record_entity_diagnostics(
     document: &Document,
     entity: &Entity,
@@ -229,8 +233,19 @@ fn record_entity_diagnostics(
     if let EntityKind::Text = entity.kind
         && let Some(text) = &entity.authored.text
     {
+        record_text_style_diagnostics(entity, text, snapshot);
         let binding = resolve_text_font_binding(document, text);
         let (code, message, pointer, fidelity) = match binding {
+            TextFontBinding::LinkedFace { face, .. } => (
+                "TEXT_FONT_LINKED",
+                format!(
+                    "font {face} has no bound bytes; layout uses the nuif-text-estimate-0 estimate"
+                ),
+                format!("/entities/{id}/authored/text/font_asset"),
+                Fidelity::Approximated {
+                    reason: "name-only font metrics are estimated".to_owned(),
+                },
+            ),
             TextFontBinding::Substituted {
                 asset,
                 replacement_sha256,
@@ -421,6 +436,9 @@ fn intrinsic_size(document: &Document, entity: &Entity, context: &EvaluationCont
             WritingDirection::LeftToRight => TextDirection::LeftToRight,
             WritingDirection::RightToLeft => TextDirection::RightToLeft,
         };
+        // RFC 0017: letter spacing adds after every glyph (cluster).
+        let spacing = text.style.letter_spacing.resolve(text.size);
+        let count = |value: usize| f64::from(u32::try_from(value).unwrap_or(u32::MAX));
         let shaped_width = shape_text(document, text, context, direction).map(|runs| {
             runs.into_iter().fold(0.0_f64, |maximum, run| {
                 let advance = run
@@ -431,25 +449,70 @@ fn intrinsic_size(document: &Document, entity: &Entity, context: &EvaluationCont
                     .abs()
                     * run.font_size
                     / f64::from(run.units_per_em);
-                maximum.max(advance)
+                maximum.max(advance + spacing * count(run.glyphs.len()))
             })
         });
         let fallback_width = hard_lines(&text.content)
             .into_iter()
-            .map(str::chars)
-            .map(Iterator::count)
-            .max()
-            .map_or(f64::from(u32::MAX), |count| {
-                f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+            .map(|line| {
+                let characters = count(line.chars().count());
+                characters * text.size * 0.6 + spacing * characters
             })
-            * text.size
-            * 0.6;
+            .fold(None, |maximum: Option<f64>, width| {
+                Some(maximum.map_or(width, |maximum| maximum.max(width)))
+            })
+            .unwrap_or(f64::from(u32::MAX));
+        // nuif-text-estimate-0: line metrics of 1.2 em when the face's own
+        // metrics are not read.
+        let line_height = nuif_core::resolve_line_height(text, text.size * 1.2);
         return Size {
             width: shaped_width.unwrap_or(fallback_width),
-            height: f64::from(u32::try_from(line_count).unwrap_or(u32::MAX)) * text.line_height,
+            height: count(line_count) * line_height,
         };
     }
     Size::default()
+}
+
+/// Approximations that RFC 0017 text style introduces in layout.
+fn record_text_style_diagnostics(
+    entity: &Entity,
+    text: &nuif_core::TextContent,
+    snapshot: &mut LayoutSnapshot,
+) {
+    let id = entity.id;
+    let mut push = |code: &str, message: &str, pointer: &str, reason: &str| {
+        snapshot.diagnostics.push(Diagnostic {
+            code: code.to_owned(),
+            severity: Severity::Warning,
+            message: message.to_owned(),
+            entity: Some(id),
+            pointer: Some(format!("/entities/{id}/authored/text/{pointer}")),
+            fidelity: Some(Fidelity::Approximated {
+                reason: reason.to_owned(),
+            }),
+        });
+    };
+    if text.line_height.is_none()
+        && matches!(
+            text.style.line_height_rule,
+            Some(nuif_core::LineHeightRule::FontMetrics) | None
+        )
+    {
+        push(
+            "TEXT_LINE_HEIGHT_ESTIMATED",
+            "font-metrics line height uses the nuif-text-estimate-0 1.2 em estimate",
+            "style/line_height_rule",
+            "the face's own line metrics are not read in this profile",
+        );
+    }
+    if text.style.wrap == nuif_core::TextWrap::Word {
+        push(
+            "TEXT_WRAP_NOT_EVALUATED",
+            "word wrapping is stored but evaluated without soft breaks",
+            "style/wrap",
+            "soft wrapping is outside this profile",
+        );
+    }
 }
 
 fn shape_text(
@@ -477,6 +540,7 @@ fn shape_text(
         TextFontBinding::Exact { asset, .. } | TextFontBinding::Substituted { asset, .. } => asset,
         TextFontBinding::Unbound { .. }
         | TextFontBinding::Unavailable { .. }
+        | TextFontBinding::LinkedFace { .. }
         | TextFontBinding::Invalid { .. } => return None,
     };
     let metadata = font_asset_metadata(document, asset_id)?;
@@ -880,10 +944,11 @@ mod tests {
         text.authored.text = Some(TextContent {
             content: "A B\nAB".to_owned(),
             font: PINNED_FONT_NAME.to_owned(),
-            font_sha256: PINNED_FONT_SHA256.to_owned(),
+            font_sha256: Some(PINNED_FONT_SHA256.to_owned()),
             font_asset: None,
             size: 18.0,
-            line_height: 24.0,
+            line_height: Some(24.0),
+            style: nuif_core::TextStyle::default(),
         });
         let mut context = EvaluationContext::viewport(100.0, 100.0);
         context.font_hashes.insert(PINNED_FONT_SHA256.to_owned());
@@ -1055,10 +1120,11 @@ mod tests {
         text.authored.text = Some(TextContent {
             content: "probe".to_owned(),
             font: "missing".to_owned(),
-            font_sha256: "0".repeat(64),
+            font_sha256: Some("0".repeat(64)),
             font_asset: None,
             size: 12.0,
-            line_height: 16.0,
+            line_height: Some(16.0),
+            style: nuif_core::TextStyle::default(),
         });
         let unknown = Entity::new(
             EntityId::new(4),

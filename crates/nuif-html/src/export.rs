@@ -182,9 +182,9 @@ fn render_entity(source: &mut String, document: &Document, id: EntityId, depth: 
                     entity.id,
                     name_attribute(entity),
                     escape_html(&text.font),
-                    escape_html(&text.font_sha256),
+                    escape_html(text.font_sha256.as_deref().unwrap_or_default()),
                     number(text.size),
-                    number(text.line_height),
+                    number(text.line_height.unwrap_or_default()),
                     escape_html(&text.content)
                 ),
             );

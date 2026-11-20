@@ -119,10 +119,10 @@ fn render_entity(
                     "{indent}<span data-nuif-id=\"{}\" data-nuif-kind=\"text\" data-nuif-name=\"{}\" data-nuif-font-sha256=\"{}\" style=\"width:100%;font-family:{};font-size:{}px;line-height:{}px\">{}</span>\n",
                     entity.id,
                     escape_attribute(entity.name.as_deref().expect("profile requires name")),
-                    text.font_sha256,
+                    text.font_sha256.as_deref().unwrap_or_default(),
                     text.font,
                     number(text.size),
-                    number(text.line_height),
+                    number(text.line_height.unwrap_or_default()),
                     escape_text(&text.content),
                 ),
             );

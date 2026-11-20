@@ -621,6 +621,9 @@ fn lower_text<'a>(
     context: &EvaluationContext,
     resolve: &impl Fn(&ResourceDigest) -> Option<&'a [u8]>,
 ) -> Result<(), RenderError> {
+    if report_unrendered_text_style(scene, id, text) {
+        return Ok(());
+    }
     let (font_sha256, font_asset, status) = match select_text_font(document, text, context, id)? {
         TextFontLowering::Render {
             sha256,
@@ -663,7 +666,8 @@ fn lower_text<'a>(
                 entry.insert(outline);
             }
         }
-        let line_offset = u32::try_from(line_index).map_or(f64::MAX, f64::from) * text.line_height;
+        let line_height = nuif_core::resolve_line_height(text, text.size * 1.2);
+        let line_offset = u32::try_from(line_index).map_or(f64::MAX, f64::from) * line_height;
         let line_y = rect.y + line_offset;
         let remaining_height = (rect.y + rect.height - line_y).max(0.0);
         scene.commands.push(DrawCommand::Text {
@@ -672,20 +676,56 @@ fn lower_text<'a>(
                 x: rect.x,
                 y: line_y,
                 width: rect.width,
-                height: remaining_height.min(text.line_height),
+                height: remaining_height.min(line_height),
             },
             run: Box::new(run),
             outlines: Box::new(outlines),
-            color: Color {
-                space: ColorSpace::Srgb,
-                red: 0.0,
-                green: 0.0,
-                blue: 0.0,
-                alpha: 1.0,
-            },
+            color: Color::from(text.style.color.unwrap_or_else(nuif_core::black)),
         });
     }
     Ok(())
+}
+
+/// RFC 0017 style properties that CPU profile 0 does not render yet are
+/// reported unsupported, and the text emits nothing rather than a drawing that
+/// ignores them. Returns whether the text was skipped.
+fn report_unrendered_text_style(
+    scene: &mut RenderScene,
+    id: EntityId,
+    text: &nuif_core::TextContent,
+) -> bool {
+    use nuif_core::{LeadingModel, TextAlign, TextLength, TextOverflow, TextVerticalAlign};
+    let style = &text.style;
+    let properties = [
+        ("leading", style.leading != LeadingModel::AscentTop),
+        (
+            "letter_spacing",
+            !matches!(style.letter_spacing, TextLength::Px(zero) if zero == 0.0),
+        ),
+        (
+            "align",
+            !matches!(style.align, TextAlign::Start | TextAlign::Left),
+        ),
+        (
+            "vertical_align",
+            style.vertical_align != TextVerticalAlign::Top,
+        ),
+        ("overflow", style.overflow != TextOverflow::Clip),
+    ];
+    let mut skipped = false;
+    for (property, present) in properties {
+        if present {
+            skipped = true;
+            scene.fidelity.push(RenderFidelity {
+                entity: Some(id),
+                pointer: format!("/entities/{id}/authored/text/style/{property}"),
+                status: Fidelity::Unsupported {
+                    reason: format!("CPU profile 0 does not render text {property} (RFC 0017)"),
+                },
+            });
+        }
+    }
+    skipped
 }
 
 fn resolve_text_face<'a>(
@@ -791,7 +831,7 @@ fn select_text_font<'a>(
         }
         TextFontBinding::Substituted {
             asset,
-            requested_sha256,
+            requested,
             replacement_sha256,
             ..
         } => {
@@ -806,13 +846,16 @@ fn select_text_font<'a>(
                 asset: Some(asset),
                 fidelity: Fidelity::Approximated {
                     reason: format!(
-                        "requested font {requested_sha256} was rendered with declared replacement {replacement_sha256}"
+                        "requested font {requested} was rendered with declared replacement {replacement_sha256}"
                     ),
                 },
             }
         }
         TextFontBinding::Unavailable { .. } => TextFontLowering::Skip(Fidelity::Unsupported {
             reason: "font resource is intentionally unavailable".to_owned(),
+        }),
+        TextFontBinding::LinkedFace { face, .. } => TextFontLowering::Skip(Fidelity::Unsupported {
+            reason: format!("name-only font {face} has no bound glyph bytes (RFC 0017)"),
         }),
         TextFontBinding::Invalid { reason, .. } => {
             return Err(RenderError::InvalidFontBinding { entity: id, reason });
@@ -1530,10 +1573,11 @@ mod tests {
         text.authored.text = Some(TextContent {
             content: "A B".to_owned(),
             font: PINNED_FONT_NAME.to_owned(),
-            font_sha256: PINNED_FONT_SHA256.to_owned(),
+            font_sha256: Some(PINNED_FONT_SHA256.to_owned()),
             font_asset: None,
             size: 18.0,
-            line_height: 20.0,
+            line_height: Some(20.0),
+            style: nuif_core::TextStyle::default(),
         });
         document.roots.push(text.id);
         document.entities.insert(text.id, text);
@@ -1578,6 +1622,7 @@ mod tests {
                     features: BTreeMap::new(),
                     coverage: Vec::new(),
                     policy_evidence: BTreeMap::new(),
+                    face: None,
                 }),
             },
         );
@@ -1586,7 +1631,7 @@ mod tests {
             .get_mut(&EntityId::new(2))
             .and_then(|entity| entity.authored.text.as_mut())
             .expect("text fixture");
-        text.font_sha256 = "1".repeat(64);
+        text.font_sha256 = Some("1".repeat(64));
         text.font_asset = Some(asset_id);
     }
 

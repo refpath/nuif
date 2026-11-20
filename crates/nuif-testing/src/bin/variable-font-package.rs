@@ -273,6 +273,7 @@ fn candidate_asset(inspection: &VariableFontInspection, resource: ResourceDigest
                 ("license.expression".to_owned(), "OFL-1.1".to_owned()),
                 ("license.embedding_review".to_owned(), "approved".to_owned()),
             ]),
+            face: None,
         }),
     }
 }

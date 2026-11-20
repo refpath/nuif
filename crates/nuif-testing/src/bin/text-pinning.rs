@@ -440,8 +440,7 @@ fn negative_trials() -> (Vec<Value>, bool) {
         .and_then(|entity| entity.authored.text.as_mut())
         .expect("fixture copy is text")
         .font_sha256;
-    invalid_hash.clear();
-    invalid_hash.push_str("INVALID");
+    *invalid_hash = Some("INVALID".to_owned());
     let invalid_result = Session::new(invalid)
         .snapshot(&profile_zero_context(360.0, 640.0))
         .map_or_else(

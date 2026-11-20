@@ -1029,7 +1029,7 @@ fn intrinsic_width(entity: &Entity) -> f64 {
 fn intrinsic_height(entity: &Entity) -> f64 {
     entity.authored.text.as_ref().map_or(0.0, |text| {
         f64::from(u32::try_from(text.content.lines().count().max(1)).unwrap_or(u32::MAX))
-            * text.line_height
+            * nuif_core::resolve_line_height(text, text.size * 1.2)
     })
 }
 

@@ -143,12 +143,14 @@ fn graphic_issues(
     match (text, &entity.authored.text) {
         (true, Some(value))
             if value.font == nuif_text::PINNED_FONT_NAME
-                && value.font_sha256 == nuif_text::PINNED_FONT_SHA256
+                && value.font_sha256.as_deref() == Some(nuif_text::PINNED_FONT_SHA256)
                 && value.font_asset.is_none()
                 && value.size.is_finite()
                 && value.size > 0.0
-                && value.line_height.is_finite()
-                && value.line_height > 0.0 => {}
+                && value
+                    .line_height
+                    .is_some_and(|line_height| line_height.is_finite() && line_height > 0.0)
+                && value.style.is_default() => {}
         (true, _) => unsupported_entity(
             entity,
             issues,
@@ -252,10 +254,11 @@ pub fn profile_fixture() -> Document {
     text.authored.text = Some(TextContent {
         content: "NUIF Penpot profile".to_owned(),
         font: nuif_text::PINNED_FONT_NAME.to_owned(),
-        font_sha256: nuif_text::PINNED_FONT_SHA256.to_owned(),
+        font_sha256: Some(nuif_text::PINNED_FONT_SHA256.to_owned()),
         font_asset: None,
         size: 16.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
 
     document.roots.push(surface_id);

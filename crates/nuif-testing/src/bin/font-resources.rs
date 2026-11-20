@@ -359,7 +359,8 @@ fn item_fidelity_trials(
     Ok(vec![
         trial(
             "text_font_binding_survives_package",
-            text.font_asset == Some(AssetId::new(0xf0)) && text.font_sha256 == requested_sha256,
+            text.font_asset == Some(AssetId::new(0xf0))
+                && text.font_sha256.as_deref() == Some(requested_sha256.as_str()),
         ),
         trial(
             "substitution_layout_is_item_level_approximated",
@@ -411,10 +412,11 @@ fn add_font_text(package: &mut NuifPackage, requested_sha256: &str) {
     entity.authored.text = Some(TextContent {
         content: "A B".to_owned(),
         font: "requested font".to_owned(),
-        font_sha256: requested_sha256.to_owned(),
+        font_sha256: Some(requested_sha256.to_owned()),
         font_asset: Some(AssetId::new(0xf0)),
         size: 18.0,
-        line_height: 24.0,
+        line_height: Some(24.0),
+        style: nuif_core::TextStyle::default(),
     });
     package.document.roots.push(entity.id);
     package.document.entities.insert(entity.id, entity);
@@ -874,6 +876,7 @@ fn font_asset(
                 ("license.expression".to_owned(), "CC0-1.0".to_owned()),
                 ("license.embedding_review".to_owned(), "approved".to_owned()),
             ]),
+            face: None,
         }),
     }
 }

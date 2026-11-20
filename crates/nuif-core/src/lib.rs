@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+mod text;
 mod tokens;
 mod visual;
+pub use text::*;
 pub use tokens::*;
 pub use visual::*;
 
@@ -836,12 +838,21 @@ pub enum ColorSpace {
 #[serde(deny_unknown_fields)]
 pub struct TextContent {
     pub content: String,
+    /// Display label only; never font identity.
     pub font: String,
-    pub font_sha256: String,
+    /// Requested exact font bytes. Absent (RFC 0017) means the request is the
+    /// face declared on `font_asset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_asset: Option<AssetId>,
     pub size: f64,
-    pub line_height: f64,
+    /// Absolute line pitch in CSS pixels; absent exactly when
+    /// `style.line_height_rule` is present (RFC 0017).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "TextStyle::is_default")]
+    pub style: TextStyle,
 }
 
 /// SHA-256 identity of exact immutable resource bytes.
@@ -965,6 +976,10 @@ pub struct FontAsset {
     pub coverage: Vec<CodepointRange>,
     #[serde(default)]
     pub policy_evidence: BTreeMap<String, String>,
+    /// Declared name identity (RFC 0017); the face a text requests when it
+    /// declares no digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<FontFaceName>,
 }
 
 /// The effective font identity selected by a text item.
@@ -984,15 +999,21 @@ pub enum TextFontBinding<'a> {
     },
     Substituted {
         asset: AssetId,
-        requested_sha256: &'a str,
+        requested: FontRequest<'a>,
         replacement_sha256: &'a str,
     },
     Unavailable {
         asset: AssetId,
-        requested_sha256: &'a str,
+        requested: FontRequest<'a>,
+    },
+    /// A declared face without bytes (RFC 0017): layout estimates, render has
+    /// no glyphs.
+    LinkedFace {
+        asset: AssetId,
+        face: &'a FontFaceName,
     },
     Invalid {
-        asset: AssetId,
+        asset: Option<AssetId>,
         reason: &'static str,
     },
 }
@@ -1009,7 +1030,7 @@ impl<'a> TextFontBinding<'a> {
             Self::Substituted {
                 replacement_sha256, ..
             } => Some(replacement_sha256),
-            Self::Unavailable { .. } | Self::Invalid { .. } => None,
+            Self::Unavailable { .. } | Self::LinkedFace { .. } | Self::Invalid { .. } => None,
         }
     }
 }
@@ -1022,58 +1043,68 @@ pub fn resolve_text_font_binding<'a>(
     text: &'a TextContent,
 ) -> TextFontBinding<'a> {
     let Some(asset_id) = text.font_asset else {
-        return TextFontBinding::Unbound {
-            requested_sha256: &text.font_sha256,
-        };
+        return text.font_sha256.as_deref().map_or(
+            TextFontBinding::Invalid {
+                asset: None,
+                reason: "text declares neither a font digest nor a font asset",
+            },
+            |requested_sha256| TextFontBinding::Unbound { requested_sha256 },
+        );
+    };
+    let invalid = |reason| TextFontBinding::Invalid {
+        asset: Some(asset_id),
+        reason,
     };
     let Some(asset) = document.assets.get(&asset_id) else {
-        return TextFontBinding::Invalid {
-            asset: asset_id,
-            reason: "font asset does not exist",
-        };
+        return invalid("font asset does not exist");
     };
-    if !matches!(asset.kind, AssetKind::Font(_)) {
-        return TextFontBinding::Invalid {
-            asset: asset_id,
-            reason: "font asset reference targets a non-font asset",
-        };
-    }
+    let AssetKind::Font(font) = &asset.kind else {
+        return invalid("font asset reference targets a non-font asset");
+    };
+    let requested = match (text.font_sha256.as_deref(), &font.face) {
+        (Some(sha256), _) => FontRequest::Digest(sha256),
+        (None, Some(face)) => FontRequest::Face(face),
+        (None, None) => {
+            return invalid("a text without a font digest needs a font asset with a declared face");
+        }
+    };
     if asset.portability == AssetPortability::Unavailable {
         return if asset.resource.is_none() {
             TextFontBinding::Unavailable {
                 asset: asset_id,
-                requested_sha256: &text.font_sha256,
+                requested,
             }
         } else {
-            TextFontBinding::Invalid {
-                asset: asset_id,
-                reason: "unavailable font asset unexpectedly binds resource bytes",
-            }
+            invalid("unavailable font asset unexpectedly binds resource bytes")
         };
     }
     let Some(sha256) = asset.resource.as_ref().and_then(ResourceDigest::sha256_hex) else {
-        return TextFontBinding::Invalid {
-            asset: asset_id,
-            reason: "bound font asset lacks a valid resource digest",
+        return match (requested, asset.portability) {
+            (FontRequest::Face(face), AssetPortability::Linked) if asset.resource.is_none() => {
+                TextFontBinding::LinkedFace {
+                    asset: asset_id,
+                    face,
+                }
+            }
+            _ => invalid("bound font asset lacks a valid resource digest"),
         };
     };
     if asset.portability == AssetPortability::Substituted {
-        TextFontBinding::Substituted {
+        return TextFontBinding::Substituted {
             asset: asset_id,
-            requested_sha256: &text.font_sha256,
+            requested,
             replacement_sha256: sha256,
+        };
+    }
+    match requested {
+        FontRequest::Digest(requested) if requested != sha256 => {
+            invalid("exact font asset resource differs from the requested font hash")
         }
-    } else if sha256 == text.font_sha256 {
-        TextFontBinding::Exact {
+        _ => TextFontBinding::Exact {
             asset: asset_id,
             sha256,
             portability: asset.portability,
-        }
-    } else {
-        TextFontBinding::Invalid {
-            asset: asset_id,
-            reason: "exact font asset resource differs from the requested font hash",
-        }
+        },
     }
 }
 
@@ -1272,6 +1303,10 @@ impl DiagnosticSink for Vec<Diagnostic> {
 /// # Errors
 ///
 /// Returns the first exceeded bound together with its limit and observed size.
+#[expect(
+    clippy::too_many_lines,
+    reason = "every retained-data bound is accounted in one pass"
+)]
 pub fn resource_usage(document: &Document) -> Result<ResourceUsage, ResourceLimitExceeded> {
     let limits = PROFILE0_RESOURCE_LIMITS;
     let mut usage = ResourceUsage {
@@ -1321,7 +1356,9 @@ pub fn resource_usage(document: &Document) -> Result<ResourceUsage, ResourceLimi
         if let Some(text) = &entity.authored.text {
             add_string(&mut usage, &text.content, limits)?;
             add_string(&mut usage, &text.font, limits)?;
-            add_string(&mut usage, &text.font_sha256, limits)?;
+            if let Some(font_sha256) = &text.font_sha256 {
+                add_string(&mut usage, font_sha256, limits)?;
+            }
         }
         if let Some(image) = &entity.authored.image {
             add_string(&mut usage, &image.color_conversion, limits)?;
@@ -1606,6 +1643,7 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
 
     for (key, entity) in &document.entities {
         validate_visual(entity, &mut diagnostics);
+        validate_text_style(entity, &mut diagnostics);
         if *key != entity.id {
             diagnostics.push_capped(Diagnostic::error(
                 "MODEL_ENTITY_KEY_MISMATCH",
@@ -1819,16 +1857,21 @@ fn validate_entity(document: &Document, entity: &Entity, diagnostics: &mut Vec<D
     validate_grid_style(entity, diagnostics);
     validate_entity_identifiers(document, entity, diagnostics);
     if let Some(text) = &entity.authored.text {
-        if !is_sha256(&text.font_sha256) {
+        if text
+            .font_sha256
+            .as_deref()
+            .is_some_and(|font_sha256| !is_sha256(font_sha256))
+        {
             diagnostics.push_capped(Diagnostic::error(
                 "TEXT_FONT_HASH_INVALID",
                 "text font_sha256 must contain exactly 64 lowercase hexadecimal digits",
                 Some(entity.id),
             ));
         }
+        let line_height = text.line_height.unwrap_or(1.0);
         if text.size.is_finite()
-            && text.line_height.is_finite()
-            && (text.size <= 0.0 || text.line_height <= 0.0)
+            && line_height.is_finite()
+            && (text.size <= 0.0 || line_height <= 0.0)
         {
             diagnostics.push_capped(Diagnostic::error(
                 "TEXT_METRICS_INVALID",
@@ -2009,7 +2052,10 @@ fn validate_asset(key: AssetId, asset: &Asset, diagnostics: &mut Vec<Diagnostic>
             }
         }
         AssetKind::Font(font) => {
-            if !is_identifier(&font.decoder_profile) {
+            // A name-only linked face (RFC 0017) has no bytes to decode.
+            let face_only =
+                font.face.is_some() && asset.resource.is_none() && font.decoder_profile.is_empty();
+            if !face_only && !is_identifier(&font.decoder_profile) {
                 push(
                     "FONT_DECODER_PROFILE_INVALID",
                     "font decoder profile must be an identifier".to_owned(),
@@ -2083,7 +2129,7 @@ fn validate_authored_numbers(entity: &Entity, diagnostics: &mut Vec<Diagnostic>)
         ]);
     }
     if let Some(text) = &entity.authored.text {
-        authored_numbers.extend([text.size, text.line_height]);
+        authored_numbers.extend([text.size, text.line_height.unwrap_or(1.0)]);
     }
     for responsive in &entity.authored.responsive {
         authored_numbers.extend(responsive.when.min_width);
@@ -2461,10 +2507,11 @@ mod tests {
         text.authored.text = Some(TextContent {
             content: "probe".to_owned(),
             font: "unresolved".to_owned(),
-            font_sha256: "NOT-A-SHA256".to_owned(),
+            font_sha256: Some("NOT-A-SHA256".to_owned()),
             font_asset: None,
             size: 0.0,
-            line_height: -1.0,
+            line_height: Some(-1.0),
+            style: TextStyle::default(),
         });
         document.roots.push(text.id);
         document.entities.insert(text.id, text);
@@ -2495,6 +2542,7 @@ mod tests {
                 features: BTreeMap::new(),
                 coverage: Vec::new(),
                 policy_evidence: BTreeMap::new(),
+                face: None,
             }),
         }
     }
@@ -2516,16 +2564,17 @@ mod tests {
         let text = TextContent {
             content: "probe".to_owned(),
             font: "requested".to_owned(),
-            font_sha256: requested.clone(),
+            font_sha256: Some(requested.clone()),
             font_asset: Some(asset_id),
             size: 12.0,
-            line_height: 16.0,
+            line_height: Some(16.0),
+            style: TextStyle::default(),
         };
         assert_eq!(
             resolve_text_font_binding(&document, &text),
             TextFontBinding::Substituted {
                 asset: asset_id,
-                requested_sha256: &requested,
+                requested: FontRequest::Digest(&requested),
                 replacement_sha256: &replacement,
             }
         );
@@ -2538,7 +2587,7 @@ mod tests {
             resolve_text_font_binding(&document, &text),
             TextFontBinding::Unavailable {
                 asset: asset_id,
-                requested_sha256: &requested,
+                requested: FontRequest::Digest(&requested),
             }
         );
     }
@@ -2559,10 +2608,11 @@ mod tests {
         text.authored.text = Some(TextContent {
             content: "probe".to_owned(),
             font: "requested".to_owned(),
-            font_sha256: "1".repeat(64),
+            font_sha256: Some("1".repeat(64)),
             font_asset: Some(asset_id),
             size: 12.0,
-            line_height: 16.0,
+            line_height: Some(16.0),
+            style: TextStyle::default(),
         });
         document.roots.push(text.id);
         document.entities.insert(text.id, text);
