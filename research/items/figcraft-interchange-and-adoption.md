@@ -257,6 +257,14 @@ file's `var_modes` (which `node.get` omits), keeps bindings that disagree
 with the host as an extension, and plans `variable.bind`; a native binding
 scenario passed.
 
+Further rounds added named-style preservation, binding and parameter
+overrides (RFC 0018 amendments), nested swaps, sections and an import that
+keeps a component opaque when validation rejects its overrides. A repeat of
+the read-only dry run on the same private file then mapped about 680 of
+roughly 925 instances, 37 of 89 component sets (151 variants) and about 410
+token bindings with no validation errors; the remaining sets mostly differ
+in structure between variants or use properties outside the profile.
+
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
 lines are 32 px) and centres the line box. `node.get` does not report
