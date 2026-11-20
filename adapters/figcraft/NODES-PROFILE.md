@@ -23,6 +23,7 @@ re-imports refresh the same layers in place.
 
 | FigCraft | NUIF |
 |---|---|
+| `SECTION` | freeform `Container` (a section with hidden contents reports `unsupported`) |
 | `FRAME` | `Container`; `layout.mode` `vertical`/`horizontal` → `Stack` column/row with `gap`, `padding` and `crossAlign` `min`/`center`/`max`; no auto layout → `Freeform` |
 | `RECTANGLE`, `ELLIPSE` | `Shape(Rectangle)`, `Shape(Ellipse)` |
 | sizing `fixed`, `hug`, `fill` | `Fixed(length)`, `Auto`, `Fill` |
@@ -94,8 +95,14 @@ become overrides: `fills` (text colour for text), `characters` and
 `textStyle` (the whole text), `visible`, `opacity`, `corners`, `strokes`,
 `size` (children), and `padding`/`gap`/`alignment` (layout). Instance
 `position`, `size` and `name` are its own placement. Other groups, overrides
-inside nested instances or opaque layers, and children that do not match
-keep the instance opaque. Instance children are not imported: NUIF expands
+inside opaque layers, and children that do not match keep the instance
+opaque. A nested instance child maps its placement groups, and an explicit
+swap (`component` group) or explicit values (`props` group) as component and
+parameter overrides; a variable rebinding on an instance or its children is
+a binding override, and the literal override it implies is dropped. When
+validation rejects a component's or instance's overrides (for example an
+override of a layer that stayed opaque), the import keeps that layer opaque
+and repeats. Instance children are not imported: NUIF expands
 the instance, and the import compares that expansion with the host's
 children, reporting differences `approximated` at `children`.
 
@@ -107,7 +114,11 @@ variant's. The first variant is the default: its values are the enum
 defaults, its properties the component's and its layers the definition
 tree. Every other variant becomes a variant whose overrides are its
 differences: `fills`, layout, corners, strokes, clipping, visibility,
-opacity, child sizes and whole text. Differences in other properties or in
+opacity, child sizes, whole text, variable bindings (binding overrides), and
+for nested instances another component (component override) or other
+variant and property values (parameter overrides). Variants may use other
+named styles; their references are kept with the component in the
+`org.figcraft.styles` extension under `variants`. Differences in other properties or in
 the positions of freeform children keep the set opaque. The set's own frame
 and variant arrangement are reported `unsupported`. An instance of a
 variant maps to the set's component with the variant's values as enum

@@ -592,10 +592,11 @@ fn variant_overrides(
 ) -> Result<(), String> {
     let mismatch = || "variants do not correspond one to one".to_owned();
     let nested = node_type(default) == "INSTANCE";
+    // Named styles may differ: the values they give are compared below and
+    // the references are kept with the component (`variant_styles`).
     if node_type(default) != node_type(variant)
         || (!nested && children(default).len() != children(variant).len())
         || unsupported_properties(default) != unsupported_properties(variant)
-        || style_references(default) != style_references(variant)
     {
         return Err(mismatch());
     }
@@ -699,6 +700,31 @@ fn variant_overrides(
         variant_overrides(before, after, false, flows, resolve, out, faces)?;
     }
     Ok(())
+}
+
+/// Named-style references of a variant's layers that differ from the
+/// default variant's, by definition layer id (`""` for the root).
+fn variant_styles(
+    default: &Value,
+    variant: &Value,
+    id_of: &dyn Fn(&Value) -> Option<EntityId>,
+    root: bool,
+    out: &mut Map<String, Value>,
+) {
+    if style_references(default) != style_references(variant) {
+        let key = if root {
+            String::new()
+        } else {
+            id_of(default).map(|id| id.to_string()).unwrap_or_default()
+        };
+        out.insert(key, Value::Object(style_references(variant)));
+    }
+    if node_type(default) == "INSTANCE" {
+        return;
+    }
+    for (before, after) in children(default).iter().zip(children(variant)) {
+        variant_styles(before, after, id_of, false, out);
+    }
 }
 
 /// A component set this profile maps: enum parameters from variant names,
@@ -1835,15 +1861,44 @@ pub fn import_nodes_with(
 /// # Errors
 ///
 /// As [`import_nodes`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "identity repair and property mapping stay together so each fidelity outcome is auditable"
-)]
 pub fn import_nodes_in(
     snapshot: &NodeSnapshot,
     correspondence: &NodeCorrespondence,
     context: NodeContext<'_>,
 ) -> Result<ImportedNodes, AdapterError> {
+    // A component or instance whose overrides validation rejects (for
+    // example an override of a layer that stayed opaque) is kept opaque, and
+    // the import is repeated; each round keeps at least one more layer
+    // opaque, so it ends.
+    let mut opaque = BTreeSet::new();
+    loop {
+        match import_attempt(snapshot, correspondence, context, &opaque)? {
+            Ok(imported) => return Ok(imported),
+            Err(rejected) => {
+                let before = opaque.len();
+                opaque.extend(rejected);
+                if opaque.len() == before {
+                    return Err(AdapterError::InvalidDocument(
+                        "component overrides do not validate".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// One import with `opaque` components and instances kept opaque; the inner
+/// `Err` names further layers whose component state validation rejected.
+#[expect(
+    clippy::too_many_lines,
+    reason = "identity repair and property mapping stay together so each fidelity outcome is auditable"
+)]
+fn import_attempt(
+    snapshot: &NodeSnapshot,
+    correspondence: &NodeCorrespondence,
+    context: NodeContext<'_>,
+    opaque: &BTreeSet<String>,
+) -> Result<Result<ImportedNodes, BTreeSet<String>>, AdapterError> {
     let supplement = context.supplement;
     let completed = complete_snapshot(snapshot);
     let snapshot = &completed;
@@ -1857,7 +1912,10 @@ pub fn import_nodes_in(
                 .filter(|token| variables.tokens.tokens.contains_key(token))
         })
     };
-    let components = mappable_components(&snapshot.roots, &variable_token);
+    let components: BTreeSet<String> = mappable_components(&snapshot.roots, &variable_token)
+        .into_iter()
+        .filter(|id| !opaque.contains(id))
+        .collect();
     let mut walked = Vec::new();
     for root in &snapshot.roots {
         walk(root, None, &components, &mut walked)?;
@@ -1997,7 +2055,7 @@ pub fn import_nodes_in(
             .filter(|main| ids.contains_key(main));
         let mapped = match kind {
             "COMPONENT" => components.contains(&item.id),
-            "INSTANCE" => main.is_some(),
+            "INSTANCE" => main.is_some() && !opaque.contains(&item.id),
             _ => supported_type(kind) || text.is_some(),
         };
         let mut entity = if mapped {
@@ -2261,6 +2319,7 @@ pub fn import_nodes_in(
         let id_of = |layer: &Value| host_id(layer).ok().and_then(|host| ids.get(&host).copied());
         let mut faces = Vec::new();
         let mut variants = Vec::new();
+        let mut variant_style_records = Vec::new();
         for (values, variant) in &shape.variants {
             let mut overrides = Vec::new();
             variant_overrides(
@@ -2277,6 +2336,11 @@ pub fn import_nodes_in(
                 &mut faces,
             )
             .map_err(AdapterError::InvalidSnapshot)?;
+            let mut styles = Map::new();
+            variant_styles(shape.default, variant, &id_of, true, &mut styles);
+            if !styles.is_empty() {
+                variant_style_records.push(json!({"values": values, "layers": styles}));
+            }
             drop_bound_literals(&mut overrides);
             nuif_core::sort_overrides(&mut overrides);
             variants.push(ComponentVariant {
@@ -2304,6 +2368,36 @@ pub fn import_nodes_in(
                 parameters,
                 variants,
             });
+            if !variant_style_records.is_empty() {
+                // Merged with the default variant's own references, if any.
+                let mut styles: Map<String, Value> = entity
+                    .extensions
+                    .0
+                    .get(STYLES_NAMESPACE)
+                    .and_then(|payload| serde_json::from_slice(&payload.bytes).ok())
+                    .unwrap_or_default();
+                styles.insert("variants".to_owned(), Value::Array(variant_style_records));
+                let bytes = serde_json::to_vec(&styles)
+                    .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+                entity.extensions.0.insert(
+                    STYLES_NAMESPACE.to_owned(),
+                    OpaquePayload {
+                        encoding: OpaqueEncoding::Octets,
+                        bytes,
+                    },
+                );
+                document
+                    .extension_declarations
+                    .used
+                    .insert(STYLES_NAMESPACE.to_owned());
+                fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: host_pointer(&item.id, "styles"),
+                    status: Fidelity::PreservedUnrenderable {
+                        namespace: STYLES_NAMESPACE.to_owned(),
+                    },
+                });
+            }
         }
         fidelity.push(FidelityEntry {
             target: CorrespondenceTarget::Entity { id },
@@ -2417,7 +2511,16 @@ pub fn import_nodes_in(
         {
             continue;
         }
-        let bytes = serde_json::to_vec(&styles)
+        // A set's variant styles are already recorded; keep them.
+        let mut merged: Map<String, Value> = entity
+            .extensions
+            .0
+            .get(STYLES_NAMESPACE)
+            .and_then(|payload| serde_json::from_slice(&payload.bytes).ok())
+            .unwrap_or_default();
+        let recorded = !merged.is_empty();
+        merged.extend(styles);
+        let bytes = serde_json::to_vec(&merged)
             .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
         entity.extensions.0.insert(
             STYLES_NAMESPACE.to_owned(),
@@ -2430,13 +2533,15 @@ pub fn import_nodes_in(
             .extension_declarations
             .used
             .insert(STYLES_NAMESPACE.to_owned());
-        fidelity.push(FidelityEntry {
-            target: CorrespondenceTarget::Entity { id },
-            pointer: host_pointer(&item.id, "styles"),
-            status: Fidelity::PreservedUnrenderable {
-                namespace: STYLES_NAMESPACE.to_owned(),
-            },
-        });
+        if !recorded {
+            fidelity.push(FidelityEntry {
+                target: CorrespondenceTarget::Entity { id },
+                pointer: host_pointer(&item.id, "styles"),
+                status: Fidelity::PreservedUnrenderable {
+                    namespace: STYLES_NAMESPACE.to_owned(),
+                },
+            });
+        }
     }
     // Variables (RFC 0019): tokens, explicit modes and bound properties.
     let mut unmapped: BTreeMap<EntityId, (String, Map<String, Value>)> = BTreeMap::new();
@@ -2594,13 +2699,32 @@ pub fn import_nodes_in(
             .insert(OPAQUE_NAMESPACE.to_owned());
     }
     document.normalize_schema_version();
-    let errors: Vec<String> = validate(&document)
+    let diagnostics: Vec<nuif_core::Diagnostic> = validate(&document)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == Severity::Error)
-        .map(|diagnostic| diagnostic.code)
         .collect();
-    if !errors.is_empty() {
-        return Err(AdapterError::InvalidDocument(errors.join(",")));
+    if !diagnostics.is_empty() {
+        let host_of: BTreeMap<EntityId, &String> =
+            ids.iter().map(|(host, entity)| (*entity, host)).collect();
+        let rejected: BTreeSet<String> = diagnostics
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code.starts_with("COMPONENT_")
+                    || diagnostic.code.starts_with("INSTANCE_")
+                    || diagnostic.message.starts_with("materialized:")
+            })
+            .filter_map(|diagnostic| diagnostic.entity)
+            .filter_map(|entity| host_of.get(&entity).map(|host| (*host).clone()))
+            .filter(|host| !opaque.contains(host))
+            .collect();
+        if !rejected.is_empty() {
+            return Ok(Err(rejected));
+        }
+        let codes: Vec<String> = diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
+        return Err(AdapterError::InvalidDocument(codes.join(",")));
     }
     // Self-check: NUIF's expansion of each instance against the host's
     // materialized children.
@@ -2641,12 +2765,12 @@ pub fn import_nodes_in(
     }
     let mut report = host_report(&document, HostDirection::Import, fidelity, correspondences)?;
     NODES_PROFILE_NAME.clone_into(&mut report.profile);
-    Ok(ImportedNodes {
+    Ok(Ok(ImportedNodes {
         document,
         correspondence: mapping,
         repaired,
         report,
-    })
+    }))
 }
 
 /// Names of host instance children whose text or visibility differ from the
