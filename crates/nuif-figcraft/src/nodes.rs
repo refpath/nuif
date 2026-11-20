@@ -12,12 +12,12 @@ use nuif_adapter::{
 };
 use nuif_core::{
     Align, Asset, AssetId, AssetKind, AssetPortability, BindingField, Color, ColorSpace,
-    ComponentDefinition, ComponentParameter, CornerRadii, Document, Edges, Entity, EntityId,
-    EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName, InstanceState, LayoutFamily,
-    LayoutStyle, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding, OpaquePayload,
-    Override, OverrideValue, ParameterKind, ParameterValue, Point, Severity, ShapeKind, SizeIntent,
-    Stroke, StrokeAlign, TextAlign, TextContent, TextLength, TextOverflow, TextStyle,
-    TextVerticalAlign, TextWrap, UnknownKind, validate,
+    ComponentDefinition, ComponentParameter, ComponentVariant, CornerRadii, Document, Edges,
+    Entity, EntityId, EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName, InstanceState,
+    LayoutFamily, LayoutStyle, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding,
+    OpaquePayload, Override, OverrideValue, ParameterKind, ParameterValue, Point, Severity,
+    ShapeKind, SizeIntent, Stroke, StrokeAlign, TextAlign, TextContent, TextLength, TextOverflow,
+    TextStyle, TextVerticalAlign, TextWrap, UnknownKind, validate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -84,6 +84,54 @@ pub fn parse_node_snapshot(bytes: &[u8]) -> Result<NodeSnapshot, AdapterError> {
     })
 }
 
+/// `node.get` reports the children of set variants and nested instances only
+/// as `childCount`; a snapshot may carry those layers as separate results.
+/// Each shallow layer is replaced by the separate result with its id, and
+/// results merged this way are no longer roots.
+#[must_use]
+pub fn complete_snapshot(snapshot: &NodeSnapshot) -> NodeSnapshot {
+    fn fill(node: &mut Value, index: &BTreeMap<String, Value>, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        let shallow = node.get("children").is_none() && node.get("childCount").is_some();
+        if shallow
+            && let Some(full) = host_id(node).ok().and_then(|id| index.get(&id))
+            && full.get("children").is_some()
+        {
+            *node = full.clone();
+        }
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            for child in children {
+                fill(child, index, depth + 1);
+            }
+        }
+    }
+    fn nested(node: &Value, out: &mut BTreeSet<String>) {
+        for child in children(node) {
+            if let Ok(id) = host_id(child) {
+                out.insert(id);
+            }
+            nested(child, out);
+        }
+    }
+    let index: BTreeMap<String, Value> = snapshot
+        .roots
+        .iter()
+        .filter_map(|root| Some((host_id(root).ok()?, root.clone())))
+        .collect();
+    let mut roots = snapshot.roots.clone();
+    for root in &mut roots {
+        fill(root, &index, 0);
+    }
+    let mut inner = BTreeSet::new();
+    for root in &roots {
+        nested(root, &mut inner);
+    }
+    roots.retain(|root| host_id(root).is_ok_and(|id| !inner.contains(&id)));
+    NodeSnapshot { roots }
+}
+
 fn host_id(node: &Value) -> Result<String, AdapterError> {
     node.get("id")
         .and_then(|id| {
@@ -145,8 +193,27 @@ fn walk<'a>(
         parent: parent_id,
         in_flow,
     });
-    let descend = supported_type(node_type(node))
-        || node_type(node) == "COMPONENT" && host_id(node).is_ok_and(|id| components.contains(&id));
+    let mapped_component = host_id(node).is_ok_and(|id| components.contains(&id));
+    if node_type(node) == "COMPONENT_SET" && mapped_component {
+        // A mapped set is one component whose definition tree is its default
+        // variant's layers.
+        if let Some(default) = children(node).first() {
+            let set_id = host_id(node)?;
+            let variant_id = host_id(default)?;
+            let start = out.len();
+            for child in children(default) {
+                walk(child, Some(default), components, out)?;
+            }
+            for item in &mut out[start..] {
+                if item.parent.as_deref() == Some(variant_id.as_str()) {
+                    item.parent = Some(set_id.clone());
+                }
+            }
+        }
+        return Ok(());
+    }
+    let descend =
+        supported_type(node_type(node)) || node_type(node) == "COMPONENT" && mapped_component;
     if descend {
         for child in children(node) {
             walk(child, Some(node), components, out)?;
@@ -204,6 +271,17 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
                     scan(child, true, out);
                 }
             }
+            // A fitting set maps as one component (RFC 0018 variants).
+            "COMPONENT_SET" if !in_component => {
+                if let Ok(shape) = set_shape(node)
+                    && let Ok(id) = host_id(node)
+                {
+                    out.insert(id);
+                    for child in children(shape.default) {
+                        scan(child, true, out);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -212,6 +290,204 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
         scan(root, false, &mut out);
     }
     out
+}
+
+/// Variant property values parsed from a variant name such as
+/// `Size=Large, State=Hover`, in name order.
+fn variant_values(name: &str) -> Option<Vec<(String, String)>> {
+    let mut values = Vec::new();
+    for part in name.split(',') {
+        let (property, value) = part.split_once('=')?;
+        let (property, value) = (property.trim(), value.trim());
+        if property.is_empty() || value.is_empty() {
+            return None;
+        }
+        values.push((property.to_owned(), value.to_owned()));
+    }
+    Some(values)
+}
+
+/// Overrides that turn the default variant's tree into `variant`'s, with
+/// definition ids from `id_of`; `Err` when the trees do not correspond one
+/// to one or differ in properties overrides cannot express.
+fn variant_overrides(
+    default: &Value,
+    variant: &Value,
+    root: bool,
+    in_flow: bool,
+    id_of: &dyn Fn(&Value) -> Option<EntityId>,
+    out: &mut Vec<Override>,
+    faces: &mut Vec<FontFaceName>,
+) -> Result<(), String> {
+    let mismatch = || "variants do not correspond one to one".to_owned();
+    if node_type(default) != node_type(variant)
+        || children(default).len() != children(variant).len()
+        || unsupported_properties(default) != unsupported_properties(variant)
+    {
+        return Err(mismatch());
+    }
+    let path = if root {
+        Vec::new()
+    } else {
+        vec![id_of(default).ok_or_else(mismatch)?]
+    };
+    let mut push = |value: OverrideValue| {
+        out.push(Override {
+            path: path.clone(),
+            value,
+        });
+    };
+    match node_type(default) {
+        "TEXT" => {
+            let (before, _) = plain_text(default)?;
+            let (after, face) = plain_text(variant)?;
+            if before != after {
+                faces.push(face);
+                push(OverrideValue::Text(after));
+            }
+        }
+        "FRAME" | "COMPONENT" | "RECTANGLE" | "ELLIPSE" => {
+            if fill(default)? != fill(variant)? {
+                push(OverrideValue::Fill(fill(variant)?));
+            }
+            if layout_of(default) != layout_of(variant) {
+                push(OverrideValue::Layout(layout_of(variant)));
+            }
+            if corner_radius(default)? != corner_radius(variant)? {
+                push(OverrideValue::CornerRadius(corner_radius(variant)?));
+            }
+            if stroke(default)? != stroke(variant)? {
+                push(OverrideValue::Stroke(stroke(variant)?));
+            }
+            if default.get("clip") != variant.get("clip") {
+                push(OverrideValue::ClipContent(
+                    variant.get("clip").and_then(Value::as_bool) == Some(true),
+                ));
+            }
+        }
+        _ => {
+            if opaque_payload(default) != opaque_payload(variant) {
+                return Err(mismatch());
+            }
+            return Ok(());
+        }
+    }
+    let visible = |node: &Value| node.get("visible").and_then(Value::as_bool) != Some(false);
+    if visible(default) != visible(variant) {
+        push(OverrideValue::Visible(visible(variant)));
+    }
+    let opacity = |node: &Value| node.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
+    if opacity(default).to_bits() != opacity(variant).to_bits() {
+        push(OverrideValue::Opacity(opacity(variant)));
+    }
+    // An instance's own placement sizes its root.
+    if !root {
+        for (axis, length, make) in [
+            (
+                "horizontal",
+                "width",
+                OverrideValue::Width as fn(SizeIntent) -> OverrideValue,
+            ),
+            ("vertical", "height", OverrideValue::Height),
+        ] {
+            let before = sizing(default, axis, length).ok_or_else(mismatch)?;
+            let after = sizing(variant, axis, length).ok_or_else(mismatch)?;
+            if before != after {
+                push(make(after));
+            }
+        }
+        // Positions of freeform children have no override.
+        if !in_flow && (default.get("x"), default.get("y")) != (variant.get("x"), variant.get("y"))
+        {
+            return Err("variants place a layer differently".to_owned());
+        }
+    }
+    let stacked = matches!(layout_mode(default), "vertical" | "horizontal");
+    for (before, after) in children(default).iter().zip(children(variant)) {
+        let flows = stacked && before.get("absolute").and_then(Value::as_bool) != Some(true);
+        variant_overrides(before, after, false, flows, id_of, out, faces)?;
+    }
+    Ok(())
+}
+
+/// A component set this profile maps: enum parameters from variant names,
+/// shared boolean and text properties, and variants that correspond to the
+/// first (default) variant.
+struct SetShape<'a> {
+    default: &'a Value,
+    parameters: Vec<ComponentParameter>,
+    variants: Vec<(BTreeMap<String, String>, &'a Value)>,
+}
+
+fn set_shape(node: &Value) -> Result<SetShape<'_>, String> {
+    let variants = children(node);
+    let default = variants.first().ok_or("the set has no variants")?;
+    let mut order: Vec<String> = Vec::new();
+    let mut options: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut parsed = Vec::new();
+    let shared =
+        component_definition(default).ok_or("a variant property type is outside the profile")?;
+    for variant in variants {
+        if node_type(variant) != "COMPONENT"
+            || component_definition(variant).as_ref() != Some(&shared)
+        {
+            return Err("variants differ in their non-variant properties".to_owned());
+        }
+        let name = variant.get("name").and_then(Value::as_str).unwrap_or("");
+        let values = variant_values(name).ok_or("a variant name is not property=value")?;
+        for (property, value) in &values {
+            if !order.contains(property) {
+                order.push(property.clone());
+            }
+            let entry = options.entry(property.clone()).or_default();
+            if !entry.contains(value) {
+                entry.push(value.clone());
+            }
+        }
+        parsed.push((values.into_iter().collect::<BTreeMap<_, _>>(), variant));
+    }
+    let defaults = &parsed[0].0;
+    let mut parameters: Vec<ComponentParameter> = Vec::new();
+    for property in &order {
+        let default = defaults
+            .get(property)
+            .ok_or("the default variant does not set every variant property")?;
+        if shared
+            .parameters
+            .iter()
+            .any(|parameter| &parameter.name == property)
+        {
+            return Err("a variant property shares its name with another property".to_owned());
+        }
+        parameters.push(ComponentParameter {
+            name: property.clone(),
+            kind: ParameterKind::Enum {
+                options: options[property].clone(),
+                default: default.clone(),
+            },
+        });
+    }
+    parameters.extend(shared.parameters);
+    let mut seen = BTreeSet::new();
+    for (values, variant) in &parsed {
+        if values.len() != order.len() || !seen.insert(values.clone()) {
+            return Err("variants repeat or omit a variant property".to_owned());
+        }
+        variant_overrides(
+            default,
+            variant,
+            true,
+            true,
+            &|_| Some(EntityId::new(1)),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )?;
+    }
+    Ok(SetShape {
+        default,
+        parameters,
+        variants: parsed.into_iter().skip(1).collect(),
+    })
 }
 
 fn main_component(node: &Value) -> Option<String> {
@@ -326,23 +602,26 @@ fn group_overrides(
     Ok(())
 }
 
-/// Matches an instance's children to its main component's layers by order.
+/// Matches an instance's children to its main component's layers by order;
+/// `definition_layers` holds the corresponding layers of the definition tree
+/// (the default variant of a set).
 fn match_instance_children(
     instance: &[Value],
     main: &[Value],
+    definition_layers: &[Value],
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
     out: &mut Vec<Override>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<(), String> {
-    if instance.len() != main.len() {
+    if instance.len() != main.len() || main.len() != definition_layers.len() {
         return Err("instance children differ from the main component".to_owned());
     }
-    for (child, source) in instance.iter().zip(main) {
+    for ((child, source), layer) in instance.iter().zip(main).zip(definition_layers) {
         if node_type(child) != node_type(source) {
             return Err("instance children differ from the main component".to_owned());
         }
-        let definition = host_id(source)
+        let definition = host_id(layer)
             .ok()
             .and_then(|host| ids.get(&host))
             .copied()
@@ -367,7 +646,15 @@ fn match_instance_children(
             continue;
         }
         group_overrides(child, &[definition], out, faces)?;
-        match_instance_children(children(child), children(source), document, ids, out, faces)?;
+        match_instance_children(
+            children(child),
+            children(source),
+            children(layer),
+            document,
+            ids,
+            out,
+            faces,
+        )?;
     }
     Ok(())
 }
@@ -376,12 +663,32 @@ fn match_instance_children(
 fn instance_state(
     node: &Value,
     main: &Value,
+    definition_root: &Value,
     definition: &ComponentDefinition,
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<Option<InstanceState>, String> {
     let mut state = InstanceState::default();
+    // The variant an instance shows sets the enum parameters.
+    let enums = definition
+        .parameters
+        .iter()
+        .any(|parameter| matches!(parameter.kind, ParameterKind::Enum { .. }));
+    if enums {
+        let name = main.get("name").and_then(Value::as_str).unwrap_or("");
+        for (property, value) in variant_values(name).ok_or("the main is not a variant")? {
+            let parameter = definition
+                .parameters
+                .iter()
+                .find(|parameter| parameter.name == property)
+                .ok_or("the variant property is not defined")?;
+            let value = ParameterValue::Enum(value);
+            if value != parameter.kind.default_value() {
+                state.parameters.insert(property, value);
+            }
+        }
+    }
     if let Some(properties) = node.get("componentProperties").and_then(Value::as_object) {
         for (name, value) in properties {
             let parameter = definition
@@ -407,6 +714,7 @@ fn instance_state(
     match_instance_children(
         children(node),
         children(main),
+        children(definition_root),
         document,
         ids,
         &mut state.overrides,
@@ -1031,6 +1339,8 @@ pub fn import_nodes_with(
     correspondence: &NodeCorrespondence,
     supplement: Option<&SavedSupplement>,
 ) -> Result<ImportedNodes, AdapterError> {
+    let completed = complete_snapshot(snapshot);
+    let snapshot = &completed;
     let components = mappable_components(&snapshot.roots);
     let mut walked = Vec::new();
     for root in &snapshot.roots {
@@ -1104,6 +1414,32 @@ pub fn import_nodes_with(
         mapping.nodes.insert(item.id.clone(), entity);
     }
 
+    // Every layer in the snapshot, and the set that owns each variant of a
+    // mapped set.
+    let mut all_nodes: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut stack: Vec<&Value> = snapshot.roots.iter().collect();
+    while let Some(node) = stack.pop() {
+        if all_nodes.len() > MAX_NODES * 4 {
+            return Err(AdapterError::InvalidSnapshot(format!(
+                "more than {} layers",
+                MAX_NODES * 4
+            )));
+        }
+        if let Ok(id) = host_id(node) {
+            all_nodes.insert(id, node);
+        }
+        stack.extend(children(node));
+    }
+    let mut variant_owner: BTreeMap<String, String> = BTreeMap::new();
+    for item in &walked {
+        if node_type(item.node) == "COMPONENT_SET" && components.contains(&item.id) {
+            for variant in children(item.node) {
+                if let Ok(variant) = host_id(variant) {
+                    variant_owner.insert(variant, item.id.clone());
+                }
+            }
+        }
+    }
     let Some(document_id) = mapping.document else {
         return Err(AdapterError::PlanMismatch);
     };
@@ -1112,14 +1448,28 @@ pub fn import_nodes_with(
     let mut correspondences = Vec::new();
     for item in &walked {
         let id = ids[&item.id];
-        let node = item.node;
+        // A mapped set takes its properties from its default variant and its
+        // name and position from the set.
+        let placement = item.node;
+        let set_default = (node_type(placement) == "COMPONENT_SET"
+            && components.contains(&item.id))
+        .then(|| children(placement).first())
+        .flatten();
+        let node = set_default.unwrap_or(placement);
         let kind = node_type(node);
         let pointer = |property: &str| format!("/host/nodes/{}/{property}", item.id);
         let text = (kind == "TEXT").then(|| plain_text(node).ok()).flatten();
         let main = (kind == "INSTANCE")
             .then(|| main_component(node))
             .flatten()
-            .filter(|main| components.contains(main) && ids.contains_key(main));
+            .and_then(|main| {
+                if components.contains(&main) {
+                    Some(main)
+                } else {
+                    variant_owner.get(&main).cloned()
+                }
+            })
+            .filter(|main| ids.contains_key(main));
         let mapped = match kind {
             "COMPONENT" => components.contains(&item.id),
             "INSTANCE" => main.is_some(),
@@ -1164,7 +1514,10 @@ pub fn import_nodes_with(
                 }),
             )
         };
-        entity.name = node.get("name").and_then(Value::as_str).map(str::to_owned);
+        entity.name = placement
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         if mapped {
             let width = sizing(node, "horizontal", "width");
             let height = sizing(node, "vertical", "height");
@@ -1194,8 +1547,8 @@ pub fn import_nodes_with(
                     });
                 }
                 entity.authored.position = Point {
-                    x: number(node, "/x"),
-                    y: number(node, "/y"),
+                    x: number(placement, "/x"),
+                    y: number(placement, "/y"),
                 };
             }
             if kind == "INSTANCE" {
@@ -1369,11 +1722,53 @@ pub fn import_nodes_with(
             }
         }
     }
+    // Set definitions (RFC 0018 variants), now that every layer has its id.
+    for item in &walked {
+        if node_type(item.node) != "COMPONENT_SET" || !components.contains(&item.id) {
+            continue;
+        }
+        let shape = set_shape(item.node).map_err(AdapterError::InvalidSnapshot)?;
+        let id_of = |layer: &Value| host_id(layer).ok().and_then(|host| ids.get(&host).copied());
+        let mut faces = Vec::new();
+        let mut variants = Vec::new();
+        for (values, variant) in &shape.variants {
+            let mut overrides = Vec::new();
+            variant_overrides(
+                shape.default,
+                variant,
+                true,
+                true,
+                &id_of,
+                &mut overrides,
+                &mut faces,
+            )
+            .map_err(AdapterError::InvalidSnapshot)?;
+            variants.push(ComponentVariant {
+                values: values.clone(),
+                overrides,
+            });
+        }
+        for face in faces {
+            let asset = face_asset(&face);
+            document.assets.entry(asset.id).or_insert(asset);
+        }
+        let id = ids[&item.id];
+        if let Some(entity) = document.entities.get_mut(&id) {
+            entity.authored.component = Some(ComponentDefinition {
+                parameters: shape.parameters,
+                variants,
+            });
+        }
+        fidelity.push(FidelityEntry {
+            target: CorrespondenceTarget::Entity { id },
+            pointer: host_pointer(&item.id, "children"),
+            status: Fidelity::Unsupported {
+                reason: "the component set's own frame and variant arrangement are not imported"
+                    .to_owned(),
+            },
+        });
+    }
     // Instance state, now that every layer has its id.
-    let nodes: BTreeMap<&str, &Value> = walked
-        .iter()
-        .map(|item| (item.id.as_str(), item.node))
-        .collect();
     for item in &walked {
         let id = ids[&item.id];
         let Some(EntityKind::Instance { component }) =
@@ -1381,16 +1776,31 @@ pub fn import_nodes_with(
         else {
             continue;
         };
-        let main = main_component(item.node).and_then(|main| nodes.get(main.as_str()).copied());
+        let main_id = main_component(item.node);
+        let main = main_id
+            .as_ref()
+            .and_then(|main| all_nodes.get(main.as_str()).copied());
+        let definition_root = main_id
+            .as_ref()
+            .and_then(|main| variant_owner.get(main))
+            .and_then(|set| all_nodes.get(set.as_str()))
+            .and_then(|set| children(set).first())
+            .or(main);
         let definition = document
             .entities
             .get(&component)
             .and_then(|entity| entity.authored.component.clone());
         let mut faces = Vec::new();
-        let state = match (main, definition) {
-            (Some(main), Some(definition)) => {
-                instance_state(item.node, main, &definition, &document, &ids, &mut faces)
-            }
+        let state = match (main, definition_root, definition) {
+            (Some(main), Some(root), Some(definition)) => instance_state(
+                item.node,
+                main,
+                root,
+                &definition,
+                &document,
+                &ids,
+                &mut faces,
+            ),
             _ => Err("the main component is not mapped".to_owned()),
         };
         if let Ok(state) = state {
@@ -1837,6 +2247,8 @@ pub fn plan_nodes_with(
     options: &HostOptions,
     supplement: Option<&SavedSupplement>,
 ) -> Result<NodePlan, AdapterError> {
+    let completed = complete_snapshot(snapshot);
+    let snapshot = &completed;
     let current = import_nodes_with(snapshot, correspondence, supplement)?;
     let host_of: BTreeMap<EntityId, String> = current
         .correspondence
@@ -2353,6 +2765,61 @@ fn instantiate(main: &Value, main_id: &str, placeholder: &str) -> Value {
     node
 }
 
+/// Switches an instance of a set variant to the sibling variant that the
+/// given variant property values select, as `instance.setProperties` does:
+/// the instance is re-materialized from that variant and keeps its name,
+/// position, `pluginData` and other property values. `None` when no variant
+/// matches.
+fn switch_variant(roots: &mut [Value], id: &str, properties: &Map<String, Value>) -> Option<()> {
+    let path = find_path(roots, id)?;
+    let node = node_at(roots, &path)?.clone();
+    let Some(main_id) = main_component(&node) else {
+        return Some(());
+    };
+    let main_path = find_path(roots, &main_id)?;
+    let (_, set_path) = main_path.split_last()?;
+    if set_path.is_empty() {
+        return Some(());
+    }
+    let set = node_at(roots, set_path)?.clone();
+    if node_type(&set) != "COMPONENT_SET" {
+        return Some(());
+    }
+    let main = node_at(roots, &main_path)?.clone();
+    let mut wanted: BTreeMap<String, String> = variant_values(main.get("name")?.as_str()?)?
+        .into_iter()
+        .collect();
+    let mut changed = false;
+    for (name, value) in properties {
+        if let (Some(current), Some(value)) = (wanted.get_mut(name), value.as_str()) {
+            changed |= current != value;
+            value.clone_into(current);
+        }
+    }
+    if !changed {
+        return Some(());
+    }
+    let sibling = children(&set).iter().find(|variant| {
+        variant
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(variant_values)
+            .is_some_and(|values| values.into_iter().collect::<BTreeMap<_, _>>() == wanted)
+    })?;
+    let sibling_id = host_id(sibling).ok()?;
+    let mut replacement = instantiate(sibling, &sibling_id, id);
+    if let (Some(object), Some(old)) = (replacement.as_object_mut(), node.as_object()) {
+        object.insert("id".to_owned(), old.get("id")?.clone());
+        for key in ["name", "x", "y", "pluginData", "componentProperties"] {
+            if let Some(value) = old.get(key) {
+                object.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    *node_at(roots, &path)? = replacement;
+    Some(())
+}
+
 /// Applies node plan steps to a snapshot copy with `FigCraft`'s documented
 /// semantics for the commands this profile emits.
 #[expect(
@@ -2435,10 +2902,25 @@ fn simulate(
                     .and_then(|component| reference_id(component, &names))
                     .ok_or_else(|| fail(index))?;
                 let path = find_path(&roots, &main_id).ok_or_else(|| fail(index))?;
-                let main = node_at(&mut roots, &path)
+                let mut main = node_at(&mut roots, &path)
                     .ok_or_else(|| fail(index))?
                     .clone();
-                let node = instantiate(&main, &main_id, &placeholder);
+                let mut main_id = main_id;
+                let mut set_name = None;
+                // A set instantiates its default (first) variant and names the
+                // instance after the set.
+                if node_type(&main) == "COMPONENT_SET" {
+                    set_name = main.get("name").cloned();
+                    main = children(&main)
+                        .first()
+                        .cloned()
+                        .ok_or_else(|| fail(index))?;
+                    main_id = host_id(&main).map_err(|_| fail(index))?;
+                }
+                let mut node = instantiate(&main, &main_id, &placeholder);
+                if let Some(name) = set_name {
+                    node["name"] = name;
+                }
                 match params.get("parent") {
                     Some(parent) => {
                         let parent = reference_id(parent, &names).ok_or_else(|| fail(index))?;
@@ -2461,15 +2943,24 @@ fn simulate(
                     .and_then(Value::as_object)
                     .ok_or_else(|| fail(index))?;
                 for id in &ids {
+                    switch_variant(&mut roots, id, properties).ok_or_else(|| fail(index))?;
                     let path = find_path(&roots, id).ok_or_else(|| fail(index))?;
                     let node = node_at(&mut roots, &path).ok_or_else(|| fail(index))?;
+                    let variant: BTreeSet<String> = node
+                        .get("mainComponentName")
+                        .and_then(Value::as_str)
+                        .and_then(variant_values)
+                        .map(|values| values.into_iter().map(|(name, _)| name).collect())
+                        .unwrap_or_default();
                     let values = node
                         .as_object_mut()
                         .ok_or_else(|| fail(index))?
                         .entry("componentProperties")
                         .or_insert_with(|| json!({}));
                     for (name, value) in properties {
-                        values[name.as_str()] = value.clone();
+                        if !variant.contains(name) {
+                            values[name.as_str()] = value.clone();
+                        }
                     }
                 }
             }
@@ -2527,7 +3018,7 @@ pub fn simulate_node_plan(
     snapshot: &NodeSnapshot,
     plan: &NodePlan,
 ) -> Result<NodeSnapshot, AdapterError> {
-    simulate(snapshot, &plan.steps, &plan.created)
+    simulate(&complete_snapshot(snapshot), &plan.steps, &plan.created)
 }
 
 /// Replaces placeholder ids with the layer ids returned by the applied steps.

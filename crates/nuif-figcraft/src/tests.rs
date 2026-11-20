@@ -1540,3 +1540,200 @@ fn unsupported_components_and_their_instances_stay_opaque() {
         1
     );
 }
+
+const SET: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-set.json");
+const SET_SAVED: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-set-saved.json");
+
+fn set_fixture() -> (NodeSnapshot, SavedSupplement) {
+    (
+        parse_node_snapshot(SET.as_bytes()).unwrap(),
+        parse_saved_document(SET_SAVED.as_bytes()).unwrap(),
+    )
+}
+
+#[test]
+fn component_sets_map_to_one_component_with_variants() {
+    use nuif_core::{
+        EntityKind, LayoutFamily, OverrideValue, ParameterKind, ParameterValue, materialized_id,
+    };
+    let (snapshot, supplement) = set_fixture();
+    let imported =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let document = &imported.document;
+    let components: Vec<&nuif_core::Entity> = document
+        .entities
+        .values()
+        .filter(|entity| entity.kind == EntityKind::Component)
+        .collect();
+    assert_eq!(components.len(), 1);
+    let button = components[0];
+    assert_eq!(button.name.as_deref(), Some("Button"));
+    assert_eq!(button.authored.layout.family, LayoutFamily::Stack);
+    assert_eq!(button.authored.layout.padding.left, 16.0);
+    let definition = button.authored.component.as_ref().unwrap();
+    assert_eq!(
+        definition.parameters[0].kind,
+        ParameterKind::Enum {
+            options: vec!["Small".to_owned(), "Large".to_owned()],
+            default: "Small".to_owned(),
+        }
+    );
+    assert_eq!(definition.parameters.len(), 3);
+    assert_eq!(definition.variants.len(), 1);
+    let large = &definition.variants[0];
+    assert_eq!(
+        large.values,
+        BTreeMap::from([("Size".to_owned(), "Large".to_owned())])
+    );
+    let label = entity_named(document, "Label");
+    let properties: Vec<(&[EntityId], &str)> = large
+        .overrides
+        .iter()
+        .map(|item| (item.path.as_slice(), item.value.property()))
+        .collect();
+    assert_eq!(properties, [(&[][..], "layout"), (&[label.id][..], "text")]);
+    assert!(matches!(
+        &large.overrides[1].value,
+        OverrideValue::Text(text) if text.size.to_bits() == 16.0_f64.to_bits() && text.content == "Click"
+    ));
+    assert_eq!(button.children.len(), 2);
+
+    let large_instance = instance_named(document, 0.0);
+    assert_eq!(
+        large_instance
+            .authored
+            .instance
+            .as_ref()
+            .unwrap()
+            .parameters,
+        BTreeMap::from([
+            ("Size".to_owned(), ParameterValue::Enum("Large".to_owned())),
+            ("Text".to_owned(), ParameterValue::Text("Go".to_owned())),
+        ])
+    );
+    assert_eq!(instance_named(document, 80.0).authored.instance, None);
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .filter(|entry| matches!(entry.status, Fidelity::Approximated { .. }))
+            .all(|entry| entry.pointer.ends_with("/text")),
+        "{:?}",
+        imported.report.fidelity
+    );
+    let expanded = nuif_core::expand_instances(document).unwrap().document;
+    let copy = expanded.entities[&materialized_id(large_instance.id, &[label.id])]
+        .authored
+        .text
+        .clone()
+        .unwrap();
+    assert_eq!((copy.content.as_str(), copy.size), ("Go", 16.0));
+    assert_eq!(
+        expanded.entities[&large_instance.id]
+            .authored
+            .layout
+            .padding
+            .left,
+        24.0
+    );
+}
+
+#[test]
+fn variant_plans_switch_and_create_from_sets() {
+    use nuif_core::{EntityKind, InstanceState, ParameterValue};
+    let (snapshot, supplement) = set_fixture();
+    let first =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let identity = plan_nodes_with(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    assert_eq!(current.document, first.document);
+
+    let mut switched = current.document.clone();
+    let small = instance_named(&switched, 80.0).id;
+    switched.entities.get_mut(&small).unwrap().authored.instance = Some(InstanceState {
+        parameters: BTreeMap::from([("Size".to_owned(), ParameterValue::Enum("Large".to_owned()))]),
+        overrides: Vec::new(),
+    });
+    let plan = plan_nodes_with(
+        &switched,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].params["properties"], json!({"Size": "Large"}));
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let switched_host = after
+        .roots
+        .iter()
+        .find(|root| root["y"] == json!(80.0))
+        .unwrap();
+    assert_eq!(switched_host["mainComponentName"], json!("Size=Large"));
+    let reread =
+        import_nodes_with(&after, &plan.planned_correspondence, Some(&supplement)).unwrap();
+    assert_eq!(reread.document, switched);
+
+    let mut created = current.document.clone();
+    let button = created
+        .entities
+        .values()
+        .find(|entity| entity.kind == EntityKind::Component)
+        .unwrap()
+        .id;
+    let fresh = EntityId::new(9_090);
+    let mut instance = nuif_core::Entity::new(fresh, EntityKind::Instance { component: button });
+    instance.name = Some("Button".to_owned());
+    instance.authored.position.x = 300.0;
+    instance.authored.position.y = 160.0;
+    instance.authored.instance = Some(InstanceState {
+        parameters: BTreeMap::from([("Size".to_owned(), ParameterValue::Enum("Large".to_owned()))]),
+        overrides: Vec::new(),
+    });
+    created.entities.insert(fresh, instance);
+    created.roots.push(fresh);
+    let plan = plan_nodes_with(
+        &created,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(
+        commands,
+        ["instance.create", "node.set", "instance.setProperties"]
+    );
+}
+
+#[test]
+fn sets_whose_variants_differ_in_structure_stay_opaque() {
+    let mut snapshot = complete_snapshot(&parse_node_snapshot(SET.as_bytes()).unwrap());
+    let large = &mut snapshot.roots[0]["children"][1];
+    let extra = large["children"][1].clone();
+    large["children"].as_array_mut().unwrap().push(extra);
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    assert!(
+        imported
+            .document
+            .entities
+            .values()
+            .all(|entity| matches!(entity.kind, nuif_core::EntityKind::Unknown(_)))
+    );
+}

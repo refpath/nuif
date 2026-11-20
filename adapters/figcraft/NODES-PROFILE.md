@@ -10,8 +10,11 @@ re-imports refresh the same layers in place.
 ## Host surfaces
 
 - Snapshot: root layers as returned by `node.get {id}` (one result, an array,
-  or `{"roots": [...]}`). `adapters/figcraft/fixtures/nodes-card.json` is a
-  synthetic snapshot captured from `figcraft-cli 0.18.1`.
+  or `{"roots": [...]}`). `node.get` reports the children of set variants
+  and nested instances only as `childCount`; a snapshot carries those layers
+  as further results, which `complete_snapshot` merges into the tree.
+  `adapters/figcraft/fixtures/` holds synthetic snapshots captured from
+  `figcraft-cli 0.18.1`.
 - Plan: `node.set`, `node.create` (with `props` and `pluginData`),
   `node.reparent`, `node.reorder` and `edit.delete` steps for
   `figcraft-cli run` or MCP `batch`, applied as one undo step.
@@ -29,8 +32,9 @@ re-imports refresh the same layers in place.
 | one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
 | plain single-style `TEXT` (see below) | `Text` with a linked face (RFC 0017), `approximated` |
 | standalone `COMPONENT` with boolean and text properties (see below) | `Component` with a definition (RFC 0018) |
-| `INSTANCE` of a mapped component | `Instance` with parameter values and overrides |
-| any other layer type (rich or styled text, component set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+| `COMPONENT_SET` whose variants correspond | one `Component` with an enum parameter per variant property and variants |
+| `INSTANCE` of a mapped component or variant | `Instance` with parameter values and overrides |
+| any other layer type (rich or styled text, non-fitting set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
 
 ## Text
 
@@ -90,14 +94,30 @@ keep the instance opaque. Instance children are not imported: NUIF expands
 the instance, and the import compares that expansion with the host's
 children, reporting differences `approximated` at `children`.
 
+A `COMPONENT_SET` maps as one `Component` when every variant is a component
+named `Property=Value[, …]` with the same boolean and text properties, the
+variants set every variant property once and no configuration repeats, and
+each variant's layers correspond one to one (type and order) to the first
+variant's. The first variant is the default: its values are the enum
+defaults, its properties the component's and its layers the definition
+tree. Every other variant becomes a variant whose overrides are its
+differences: `fills`, layout, corners, strokes, clipping, visibility,
+opacity, child sizes and whole text. Differences in other properties or in
+the positions of freeform children keep the set opaque. The set's own frame
+and variant arrangement are reported `unsupported`. An instance of a
+variant maps to the set's component with the variant's values as enum
+parameters; its children are matched to the variant's layers and their
+overrides addressed through the default variant's corresponding layers.
+
 Plans set changed instance properties with `instance.setProperties`
 (removed values return to their defaults), move and resize instances with
 `node.set`, and create instances with `instance.create`, `node.set` (identity
-and placement) and `instance.setProperties`. They refuse changes to
+and placement) and `instance.setProperties`; a variant property value
+switches the instance to that variant, and a set instantiates its default
+variant first. They refuse changes to
 definitions and bindings, instance overrides, component swaps, overrides on
 new instances, structure changes inside components and deleting components.
-Component sets, instance-swap, variant and slot properties are not mapped
-yet.
+Instance-swap and slot properties are not mapped yet.
 
 ## Opaque layers
 
@@ -162,6 +182,12 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   letter spacing, centre alignment, colour) with a new wrapping caption, each
   followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
   passed on 2026-11-20.
+- Set tests: the captured set imports as one component with an enum
+  parameter and a `Large` variant whose overrides are its padding and label
+  size; variant instances import their values and expand to the host's
+  children; a variant switch and a creation from the set are planned and
+  re-import equal; a set whose variants differ in structure stays opaque.
+  The native trial runs the same set scenario against `figcraft-cli run`.
 - Component tests: the captured component and instances import with
   independent expected values and bindings from a reduced saved document
   (also read from a zip archive; other versions are refused); without it the
@@ -179,8 +205,7 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-component sets, instance-swap and slot properties, instance override and
-definition plans; vector geometry, effects, rotation and variable bindings on
+instance-swap and slot properties, instance override and definition plans; vector geometry, effects, rotation and variable bindings on
 layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.

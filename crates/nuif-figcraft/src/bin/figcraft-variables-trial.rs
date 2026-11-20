@@ -319,8 +319,10 @@ fn trial(host: &Host) -> Result<Value, String> {
 
     let layers = layers(host)?;
     let components = components(host)?;
+    let sets = sets(host)?;
     let passed = layers["passed"] == json!(true)
         && components["passed"] == json!(true)
+        && sets["passed"] == json!(true)
         && create_hash_equal
         && noop.steps.is_empty()
         && edit_ok
@@ -345,6 +347,7 @@ fn trial(host: &Host) -> Result<Value, String> {
         },
         "layers": layers,
         "components": components,
+        "sets": sets,
         "passed": passed,
     }))
 }
@@ -801,6 +804,224 @@ fn components(host: &Host) -> Result<Value, String> {
         "bindings": bindings,
         "import_ok": import_ok,
         "identity_steps": identity.steps.len(),
+        "identity_ok": identity_ok,
+        "edit_steps": edit.steps.len(),
+        "edit_ok": edit_ok,
+        "noop_steps": noop.steps.len(),
+        "passed": import_ok && identity_ok && edit_ok,
+    }))
+}
+
+/// Component-set scenario (RFC 0018 variants): a set with `Size=Small` and
+/// `Size=Large` variants imported as one component; a default instance
+/// switched to `Large` and a new `Large` instance created from NUIF; each
+/// re-read equal with an empty plan and the expansion equal to the host.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the set scenario steps share host state"
+)]
+fn sets(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("sets.figcraft");
+    let script = vec![
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Button", "width": 120, "height": 40, "props": {"layout": "horizontal", "gap": 4, "padding": [8, 16, 8, 16], "fills": ["#2255FF"], "sizingH": "hug", "sizingV": "hug"}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "text", "name": "Label", "parent": {"$step": 0}, "text": "Click", "props": {"fills": ["#FFFFFF"]}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "ellipse", "name": "Icon", "parent": {"$step": 0}, "width": 12, "height": 12}),
+        ),
+        command("component.create", json!({"ids": [{"$step": 0}]})),
+        command(
+            "component.addProperty",
+            json!({"id": {"$step": 0}, "name": "Text", "type": "text", "layer": {"$step": 1}}),
+        ),
+        command(
+            "component.addProperty",
+            json!({"id": {"$step": 0}, "name": "Size", "type": "variant", "default": "Small"}),
+        ),
+        command(
+            "component.addVariant",
+            json!({"id": {"$step": 0}, "property": "Size", "value": "Large"}),
+        ),
+    ];
+    let built = host.run("sets-build.json", &script, None, &file)?;
+    let small = built[0]["result"]["id"].clone();
+    let set = built[5]["result"]["id"].clone();
+    let large = built[6]["result"]["id"].clone();
+    let large_node = host.run(
+        "sets-variant.json",
+        &[command("node.get", json!({"id": large}))],
+        Some(&file),
+        &file,
+    )?;
+    let large_label = large_node[0]["result"]["children"][0]["id"].clone();
+    let styled = host.run(
+        "sets-style.json",
+        &[
+            command(
+                "node.set",
+                json!({"ids": [large], "padding": [12, 24, 12, 24]}),
+            ),
+            command("node.set", json!({"ids": [large_label], "fontSize": 16})),
+            command(
+                "instance.create",
+                json!({"component": set, "x": 300, "y": 0}),
+            ),
+            command(
+                "instance.setProperties",
+                json!({"ids": [{"$step": 2}], "properties": {"Size": "Large", "Text": "Go"}}),
+            ),
+            command(
+                "instance.create",
+                json!({"component": set, "x": 300, "y": 80}),
+            ),
+        ],
+        Some(&file),
+        &file,
+    )?;
+    let ids = vec![
+        set.clone(),
+        small,
+        large,
+        styled[2]["result"]["id"].clone(),
+        styled[4]["result"]["id"].clone(),
+    ];
+    let get_all = |ids: &[Value]| -> Vec<CommandStep> {
+        ids.iter()
+            .map(|id| command("node.get", json!({"id": id})))
+            .collect()
+    };
+    let saved = || -> Result<nuif_figcraft::SavedSupplement, String> {
+        let bytes = std::fs::read(&file).map_err(|e| error(&e))?;
+        read_saved_supplement(&bytes).map_err(|e| error(&e))
+    };
+    let mismatched = |report: &nuif_adapter::HostAdapterReport| {
+        report
+            .fidelity
+            .iter()
+            .filter(|entry| {
+                entry.pointer.ends_with("/children")
+                    && matches!(entry.status, nuif_core::Fidelity::Approximated { .. })
+            })
+            .count()
+    };
+    let options = HostOptions::default();
+    let first = host.run("sets-get.json", &get_all(&ids), Some(&file), &file)?;
+    let supplement = saved()?;
+    let imported = import_nodes_with(
+        &node_snapshot(&first),
+        &NodeCorrespondence::default(),
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let variants = imported
+        .document
+        .entities
+        .values()
+        .find_map(|entity| entity.authored.component.as_ref())
+        .map_or(0, |definition| definition.variants.len());
+    let import_ok = variants == 1 && mismatched(&imported.report) == 0;
+
+    let identity = plan_nodes_with(
+        &imported.document,
+        &node_snapshot(&first),
+        &imported.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = identity.steps.clone();
+    steps.extend(get_all(&ids));
+    let applied = host.run("sets-identity.json", &steps, Some(&file), &file)?;
+    let after = node_snapshot(&applied[identity.steps.len()..]);
+    let supplement = saved()?;
+    let reread = import_nodes_with(&after, &NodeCorrespondence::default(), Some(&supplement))
+        .map_err(|e| error(&e))?;
+    let identity_ok = reread.repaired.is_empty() && reread.document == imported.document;
+
+    let mut target = reread.document.clone();
+    let component = target
+        .entities
+        .values()
+        .find(|entity| entity.kind == nuif_core::EntityKind::Component)
+        .map(|entity| entity.id)
+        .ok_or("component entity")?;
+    let default_instance = target
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, nuif_core::EntityKind::Instance { .. })
+                && entity.authored.position.y.to_bits() == 80.0_f64.to_bits()
+        })
+        .map(|entity| entity.id)
+        .ok_or("default instance")?;
+    let large_state = nuif_core::InstanceState {
+        parameters: std::collections::BTreeMap::from([(
+            "Size".to_owned(),
+            nuif_core::ParameterValue::Enum("Large".to_owned()),
+        )]),
+        overrides: Vec::new(),
+    };
+    target
+        .entities
+        .get_mut(&default_instance)
+        .ok_or("default instance")?
+        .authored
+        .instance = Some(large_state.clone());
+    let added = nuif_core::EntityId::new(0x0005_e700);
+    let mut instance = nuif_core::Entity::new(added, nuif_core::EntityKind::Instance { component });
+    instance.name = Some("Button".to_owned());
+    instance.authored.position = nuif_core::Point { x: 300.0, y: 160.0 };
+    instance.authored.instance = Some(large_state);
+    target.entities.insert(added, instance);
+    target.roots.push(added);
+    let edit = plan_nodes_with(
+        &target,
+        &after,
+        &reread.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let applied = host.run("sets-edit.json", &edit.steps, Some(&file), &file)?;
+    let results: Vec<Option<String>> = applied.iter().map(result_id).collect();
+    let bound = bind_node_results(&edit, &results).map_err(|e| error(&e))?;
+    let added_host = bound
+        .nodes
+        .iter()
+        .find(|(_, entity)| **entity == added)
+        .map(|(host, _)| host.clone())
+        .ok_or("added instance host id")?;
+    let mut final_ids = ids.clone();
+    final_ids.push(
+        added_host
+            .parse::<u64>()
+            .map_or_else(|_| json!(added_host), |id| json!(id)),
+    );
+    let finished = host.run("sets-final.json", &get_all(&final_ids), Some(&file), &file)?;
+    let supplement = saved()?;
+    let final_import = import_nodes_with(&node_snapshot(&finished), &bound, Some(&supplement))
+        .map_err(|e| error(&e))?;
+    let noop = plan_nodes_with(
+        &target,
+        &node_snapshot(&finished),
+        &final_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let edit_ok = final_import.document == target
+        && noop.steps.is_empty()
+        && mismatched(&final_import.report) == 0;
+    Ok(json!({
+        "variants": variants,
+        "import_ok": import_ok,
         "identity_ok": identity_ok,
         "edit_steps": edit.steps.len(),
         "edit_ok": edit_ok,

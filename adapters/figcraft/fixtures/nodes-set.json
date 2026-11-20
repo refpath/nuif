@@ -1,0 +1,627 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 122.0,
+        "width": 117.0,
+        "x": -20.0,
+        "y": -20.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 31.0,
+            "width": 77.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "childCount": 2,
+          "clip": true,
+          "componentPropertyDefinitions": {
+            "Show icon": {
+              "default": true,
+              "type": "boolean"
+            },
+            "Text": {
+              "default": "Click",
+              "type": "text"
+            }
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#2255FF",
+              "type": "solid"
+            }
+          ],
+          "height": 31.0,
+          "id": 2,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 4.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              8.0,
+              16.0,
+              8.0,
+              16.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "Size=Small",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 77.0,
+          "x": 20.0,
+          "y": 20.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 43.0,
+            "width": 102.0,
+            "x": 0.0,
+            "y": 51.0
+          },
+          "childCount": 2,
+          "clip": true,
+          "componentPropertyDefinitions": {
+            "Show icon": {
+              "default": true,
+              "type": "boolean"
+            },
+            "Text": {
+              "default": "Click",
+              "type": "text"
+            }
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#2255FF",
+              "type": "solid"
+            }
+          ],
+          "height": 43.0,
+          "id": 6,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 4.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              12.0,
+              24.0,
+              12.0,
+              24.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "Size=Large",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 102.0,
+          "x": 20.0,
+          "y": 71.0
+        }
+      ],
+      "clip": true,
+      "cornerRadius": 5.0,
+      "dashes": [
+        10.0,
+        5.0
+      ],
+      "height": 122.0,
+      "id": 5,
+      "name": "Button",
+      "strokeAlign": "inside",
+      "strokeWeight": 1.0,
+      "strokes": [
+        {
+          "color": "#9747FF",
+          "type": "solid"
+        }
+      ],
+      "type": "COMPONENT_SET",
+      "width": 117.0,
+      "x": -20.0,
+      "y": -20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 31.0,
+        "width": 77.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 29.0,
+            "x": 16.0,
+            "y": 8.0
+          },
+          "characters": "Click",
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 3,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 29.0,
+          "x": 16.0,
+          "y": 8.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 12.0,
+            "width": 12.0,
+            "x": 49.0,
+            "y": 8.0
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 12.0,
+          "id": 4,
+          "name": "Icon",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "ELLIPSE",
+          "width": 12.0,
+          "x": 49.0,
+          "y": 8.0
+        }
+      ],
+      "clip": true,
+      "componentPropertyDefinitions": {
+        "Show icon": {
+          "default": true,
+          "type": "boolean"
+        },
+        "Text": {
+          "default": "Click",
+          "type": "text"
+        }
+      },
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 31.0,
+      "id": 2,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          8.0,
+          16.0,
+          8.0,
+          16.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Size=Small",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 77.0,
+      "x": 20.0,
+      "y": 20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 43.0,
+        "width": 102.0,
+        "x": 0.0,
+        "y": 51.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 19.0,
+            "width": 38.0,
+            "x": 24.0,
+            "y": 63.0
+          },
+          "characters": "Click",
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 16.0,
+          "fontStyle": "Regular",
+          "height": 19.0,
+          "id": 7,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 38.0,
+          "x": 24.0,
+          "y": 12.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 12.0,
+            "width": 12.0,
+            "x": 66.0,
+            "y": 63.0
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 12.0,
+          "id": 8,
+          "name": "Icon",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "ELLIPSE",
+          "width": 12.0,
+          "x": 66.0,
+          "y": 12.0
+        }
+      ],
+      "clip": true,
+      "componentPropertyDefinitions": {
+        "Show icon": {
+          "default": true,
+          "type": "boolean"
+        },
+        "Text": {
+          "default": "Click",
+          "type": "text"
+        }
+      },
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 43.0,
+      "id": 6,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          12.0,
+          24.0,
+          12.0,
+          24.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Size=Large",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 102.0,
+      "x": 20.0,
+      "y": 71.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 43.0,
+        "width": 86.0,
+        "x": 300.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 19.0,
+            "width": 22.0,
+            "x": 324.0,
+            "y": 12.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 16.0,
+          "fontStyle": "Regular",
+          "height": 19.0,
+          "id": 10,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 22.0,
+          "x": 24.0,
+          "y": 12.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 12.0,
+            "width": 12.0,
+            "x": 350.0,
+            "y": 12.0
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 12.0,
+          "id": 11,
+          "name": "Icon",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "ELLIPSE",
+          "width": 12.0,
+          "x": 50.0,
+          "y": 12.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Show icon": true,
+        "Text": "Go"
+      },
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 43.0,
+      "id": 9,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          12.0,
+          24.0,
+          12.0,
+          24.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 6,
+      "mainComponentName": "Size=Large",
+      "name": "Button",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 86.0,
+      "x": 300.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 31.0,
+        "width": 77.0,
+        "x": 300.0,
+        "y": 80.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 29.0,
+            "x": 316.0,
+            "y": 88.0
+          },
+          "characters": "Click",
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 13,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 29.0,
+          "x": 16.0,
+          "y": 8.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 12.0,
+            "width": 12.0,
+            "x": 349.0,
+            "y": 88.0
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 12.0,
+          "id": 14,
+          "name": "Icon",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "ELLIPSE",
+          "width": 12.0,
+          "x": 49.0,
+          "y": 8.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Show icon": true,
+        "Text": "Click"
+      },
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 31.0,
+      "id": 12,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          8.0,
+          16.0,
+          8.0,
+          16.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 2,
+      "mainComponentName": "Size=Small",
+      "name": "Button",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 77.0,
+      "x": 300.0,
+      "y": 80.0
+    }
+  ]
+}
