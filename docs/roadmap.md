@@ -411,5 +411,5 @@ the layer profile maps standalone components with boolean and text properties
 and their instances, reading bindings from the saved `.figcraft` file because
 `node.get` does not report them, and maps a component set whose variants
 correspond as one component with enum parameters. Native text, component and
-set scenarios passed, including planned instance overrides. Instance-swap
-properties, definition plans and rotation remain open.
+set scenarios passed, including planned instance overrides and instance
+swaps. Slot properties, definition plans and rotation remain open.

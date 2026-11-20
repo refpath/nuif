@@ -226,7 +226,9 @@ carry them as separate results that the adapter merges. A native set
 scenario (variant switch, creation from the set) passed. Instance overrides
 are planned with `node.set` on the corresponding materialized child and
 removed with `component.resetOverride`; a native override scenario passed.
-Instance-swap and slot properties and definition plans remain open.
+Instance-swap properties map to component parameters bound to nested
+instances; a native swap scenario passed. Slot properties and definition
+plans remain open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
