@@ -595,6 +595,58 @@ fn layers(host: &Host) -> Result<Value, String> {
     .map_err(|e| error(&e))?;
     let text_ok = text_import.document == styled && text_noop.steps.is_empty();
 
+    // A right-angle rotation of a freeform layer, written as FigCraft's
+    // counter-clockwise rotation about the centre and its rotated origin.
+    let mut turned_target = styled.clone();
+    let turned = nuif_core::EntityId::new(0x0007_0e9d);
+    let mut entity = nuif_core::Entity::new(
+        turned,
+        nuif_core::EntityKind::Shape(nuif_core::ShapeKind::Rectangle),
+    );
+    entity.name = Some("Turned".to_owned());
+    entity.authored.width = nuif_core::SizeIntent::Fixed(40.0);
+    entity.authored.height = nuif_core::SizeIntent::Fixed(20.0);
+    entity.authored.position = nuif_core::Point { x: 400.0, y: 300.0 };
+    entity.authored.visual.rotation = -90.0;
+    turned_target.entities.insert(turned, entity);
+    turned_target.roots.push(turned);
+    turned_target.normalize_schema_version();
+    let turn_plan = plan_nodes(
+        &turned_target,
+        &text_snapshot,
+        &text_import.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let turn_applied = host.run("layers-turn.json", &turn_plan.steps, Some(&file), &file)?;
+    let turn_results: Vec<Option<String>> = turn_applied.iter().map(result_id).collect();
+    let turn_bound = bind_node_results(&turn_plan, &turn_results).map_err(|e| error(&e))?;
+    let turned_host = turn_bound
+        .nodes
+        .iter()
+        .find(|(_, entity)| **entity == turned)
+        .map(|(host, _)| host.clone())
+        .ok_or("turned host id")?;
+    let turned_ref = turned_host
+        .parse::<u64>()
+        .map_or_else(|_| json!(turned_host), |id| json!(id));
+    let turned_lines = host.run(
+        "layers-turn-get.json",
+        &[get(&card_ref), get(&copy), get(&turned_ref)],
+        Some(&file),
+        &file,
+    )?;
+    let turned_snapshot = node_snapshot(&turned_lines);
+    let turned_import = import_nodes(&turned_snapshot, &turn_bound).map_err(|e| error(&e))?;
+    let turn_noop = plan_nodes(
+        &turned_target,
+        &turned_snapshot,
+        &turned_import.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    let rotation_ok = turned_import.document == turned_target && turn_noop.steps.is_empty();
+
     Ok(json!({
         "identity_steps": identity.steps.len(),
         "identity_ok": identity_ok,
@@ -606,7 +658,8 @@ fn layers(host: &Host) -> Result<Value, String> {
         "text_steps": text_plan.steps.len(),
         "text_ok": text_ok,
         "text_noop_steps": text_noop.steps.len(),
-        "passed": identity_ok && edit_ok && duplicate_ok && addition_ok && text_ok,
+        "rotation_ok": rotation_ok,
+        "passed": identity_ok && edit_ok && duplicate_ok && addition_ok && text_ok && rotation_ok,
     }))
 }
 

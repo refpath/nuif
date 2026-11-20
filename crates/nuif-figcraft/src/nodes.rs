@@ -1737,7 +1737,26 @@ pub fn import_nodes_with(
                     },
                 });
             }
+            // Right-angle rotations of freeform layers convert exactly.
+            let rotation = node.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
+            let turned = (rotation != 0.0 && !item.in_flow && kind != "TEXT")
+                .then(|| quarter_turns(nuif_rotation(rotation)))
+                .flatten()
+                .zip(node.get("width").and_then(Value::as_f64))
+                .zip(node.get("height").and_then(Value::as_f64));
+            if let Some(((turns, width), height)) = turned {
+                let (x, y) = unrotated_position(
+                    (number(placement, "/x"), number(placement, "/y")),
+                    (width, height),
+                    turns,
+                );
+                entity.authored.position = Point { x, y };
+                entity.authored.visual.rotation = nuif_rotation(rotation);
+            }
             for (property, reason) in unsupported_properties(node) {
+                if property == "rotation" && turned.is_some() {
+                    continue;
+                }
                 fidelity.push(FidelityEntry {
                     target: CorrespondenceTarget::Entity { id },
                     pointer: pointer(property),
@@ -2080,6 +2099,49 @@ fn compare_materialized(
     }
 }
 
+/// Quarter turns of a right-angle rotation in degrees, if it is one.
+fn quarter_turns(degrees: f64) -> Option<i64> {
+    let turns = degrees / 90.0;
+    if !turns.is_finite() || turns.fract() != 0.0 || turns.abs() > 1e6 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the value is a whole number of quarter turns within a small range"
+    )]
+    let whole = turns as i64;
+    Some(whole.rem_euclid(4))
+}
+
+/// `(x, y)` turned clockwise in y-down space by `turns` quarter turns, exactly.
+fn turn(turns: i64, (x, y): (f64, f64)) -> (f64, f64) {
+    match turns {
+        1 => (-y, x),
+        2 => (-x, -y),
+        3 => (y, -x),
+        _ => (x, y),
+    }
+}
+
+/// `FigCraft` rotation (degrees, counter-clockwise, about the box centre)
+/// to NUIF rotation (clockwise in y-down space, in `(-180, 180]`).
+fn nuif_rotation(figcraft: f64) -> f64 {
+    let degrees = -figcraft;
+    if degrees <= -180.0 {
+        degrees + 360.0
+    } else {
+        degrees
+    }
+}
+
+/// The unrotated box position of a layer whose rotated origin `FigCraft`
+/// reports, for a right-angle rotation.
+fn unrotated_position(origin: (f64, f64), size: (f64, f64), turns: i64) -> (f64, f64) {
+    let (half_width, half_height) = (size.0 / 2.0, size.1 / 2.0);
+    let (dx, dy) = turn(turns, (half_width, half_height));
+    (origin.0 + dx - half_width, origin.1 + dy - half_height)
+}
+
 /// Kinds that hug their content: frames, components and instances.
 const fn is_frame_like(kind: &EntityKind) -> bool {
     matches!(
@@ -2231,6 +2293,10 @@ fn layout_params(entity: &Entity, params: &mut Map<String, Value>) -> Result<(),
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one host key per mapped property keeps each refusal next to its mapping"
+)]
 fn entity_params(
     document: &Document,
     entity: &Entity,
@@ -2273,10 +2339,38 @@ fn entity_params(
         params.insert("fills".to_owned(), fills);
     }
     let visual = &entity.authored.visual;
-    if visual.rotation != 0.0 {
-        return Err(AdapterError::UnsupportedDocument(format!(
-            "{pointer}: rotation is not mapped by {NODES_PROFILE_NAME}"
-        )));
+    let turns = quarter_turns(visual.rotation);
+    let origin = if visual.rotation == 0.0 {
+        None
+    } else {
+        let (SizeIntent::Fixed(width), SizeIntent::Fixed(height), Some(turns), false, false) = (
+            &entity.authored.width,
+            &entity.authored.height,
+            turns,
+            in_flow,
+            is_text,
+        ) else {
+            return Err(AdapterError::UnsupportedDocument(format!(
+                "{pointer}: only right-angle rotations of fixed-size freeform layers map exactly in {NODES_PROFILE_NAME}"
+            )));
+        };
+        // The rotated origin FigCraft reports for this unrotated box.
+        let (half_width, half_height) = (width / 2.0, height / 2.0);
+        let (dx, dy) = turn(turns, (-half_width, -half_height));
+        let position = entity.authored.position;
+        Some((position.x + half_width + dx, position.y + half_height + dy))
+    };
+    if !is_text {
+        let figcraft = -visual.rotation;
+        let figcraft = if figcraft <= -180.0 {
+            figcraft + 360.0
+        } else {
+            figcraft
+        };
+        params.insert(
+            "rotation".to_owned(),
+            json!(if figcraft == 0.0 { 0.0 } else { figcraft }),
+        );
     }
     params.insert("visible".to_owned(), json!(visual.visible));
     params.insert("opacity".to_owned(), json!(visual.opacity));
@@ -2326,8 +2420,9 @@ fn entity_params(
         )));
     }
     if !in_flow {
-        params.insert("x".to_owned(), json!(entity.authored.position.x));
-        params.insert("y".to_owned(), json!(entity.authored.position.y));
+        let (x, y) = origin.unwrap_or((entity.authored.position.x, entity.authored.position.y));
+        params.insert("x".to_owned(), json!(x));
+        params.insert("y".to_owned(), json!(y));
     }
     Ok(params)
 }
@@ -2764,8 +2859,9 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     for (key, value) in params {
         match key.as_str() {
             "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
-            | "strokeWeight" | "strokeAlign" | "clip" | "characters" | "fontFamily"
-            | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" => {
+            | "strokeWeight" | "strokeAlign" | "clip" | "rotation" | "characters"
+            | "fontFamily" | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing"
+            | "textAlign" => {
                 object.insert(key.clone(), value.clone());
             }
             "textAutoResize" => {

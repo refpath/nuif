@@ -30,6 +30,7 @@ re-imports refresh the same layers in place.
 | one plain solid fill `#RRGGBB(AA)` | `fill` (8-bit channels, exact in `f32`) |
 | `visible`, `opacity`, `cornerRadius` (number or four values), `clip` (frames) | `visual.visible`, `visual.opacity`, `visual.corner_radius`, `visual.clip_content` (RFC 0016) |
 | one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
+| `rotation` that is a multiple of 90° on a fixed-size layer outside auto layout | `visual.rotation` (negated: FigCraft turns counter-clockwise) with the unrotated box position |
 | plain single-style `TEXT` (see below) | `Text` with a linked face (RFC 0017), `approximated` |
 | standalone `COMPONENT` with boolean and text properties (see below) | `Component` with a definition (RFC 0018) |
 | `COMPONENT_SET` whose variants correspond | one `Component` with an enum parameter per variant property and variants |
@@ -150,13 +151,18 @@ replaces the placeholder ids of created layers with host ids.
 
 ## Unsupported and refused
 
-Reported `unsupported` and retained in the host: rotation (FigCraft rotates
-about the layer origin, NUIF about the box centre; the conversion is not
-bit-exact), corner smoothing, per-side, dashed, multiple or non-solid strokes,
+Rotation: FigCraft turns a layer counter-clockwise about its box centre and
+reports the rotated origin as `x`/`y`, rounded to 0.01 px for other angles.
+A right-angle rotation of a layer outside auto layout converts exactly to
+NUIF's clockwise rotation and unrotated box position, and plans write the
+rotation and the rotated origin together. Reported `unsupported` and retained
+in the host: other angles, rotated children of auto layout (FigCraft lays out
+their rotated bounds, NUIF rotates after layout), rotated text and instances, corner smoothing, per-side, dashed, multiple or non-solid strokes,
 corner radii on ellipses, effects, blend modes, size limits, grid or wrapping auto layout, main-axis distribution, baseline
 alignment, absolute children of auto layout, and fills other than one plain
 solid paint. Plans refuse changes to opaque layers (including renames), kind
-changes, non-zero rotation, content clipping on non-frames, moving a layer to the page, sizing without a FigCraft form for the
+changes, rotations other than right angles of fixed-size freeform layers,
+content clipping on non-frames, moving a layer to the page, sizing without a FigCraft form for the
 layer (for example `Auto` on a rectangle), stretch alignment, colours that are
 not 8-bit exact, and layers absent from the document unless `retain_unmanaged`
 leaves them or `allow_deletions` deletes them. Every plan is applied to a
@@ -220,7 +226,7 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-slot properties, definition plans; vector geometry, effects, rotation and variable bindings on
+slot properties, definition plans; vector geometry, effects, non-right-angle rotation and variable bindings on
 layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.

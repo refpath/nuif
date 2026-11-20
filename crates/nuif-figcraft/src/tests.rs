@@ -1957,3 +1957,153 @@ fn instance_swap_properties_map_to_component_parameters() {
         json!({"Badge": dot_host})
     );
 }
+
+/// Rotated rectangles as `figcraft-cli 0.18.1` reports them: created at
+/// (100, 100), 40 × 20, then rotated about their centre.
+fn rotated_snapshot(rotation: f64, x: f64, y: f64) -> NodeSnapshot {
+    let mut node = json!({
+        "id": 2, "type": "RECTANGLE", "name": "R", "x": x, "y": y,
+        "width": 40.0, "height": 20.0,
+        "sizing": {"horizontal": "fixed", "vertical": "fixed"},
+        "fills": [{"type": "solid", "color": "#D9D9D9"}]
+    });
+    if rotation != 0.0 {
+        node["rotation"] = json!(rotation);
+    }
+    NodeSnapshot { roots: vec![node] }
+}
+
+#[test]
+fn right_angle_rotations_convert_exactly() {
+    for (rotation, x, y, expected) in [
+        (90.0, 110.0, 130.0, -90.0),
+        (-90.0, 130.0, 90.0, 90.0),
+        (180.0, 140.0, 120.0, 180.0),
+    ] {
+        let snapshot = rotated_snapshot(rotation, x, y);
+        let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+        let entity = imported.document.entities.values().next().unwrap();
+        assert_eq!(entity.authored.visual.rotation, expected, "{rotation}");
+        assert_eq!(
+            (entity.authored.position.x, entity.authored.position.y),
+            (100.0, 100.0),
+            "{rotation}"
+        );
+        assert!(
+            imported
+                .report
+                .fidelity
+                .iter()
+                .all(|entry| !entry.pointer.ends_with("/rotation")),
+            "{rotation}"
+        );
+        // The plan writes FigCraft's rotation and rotated origin back.
+        let mut document = imported.document.clone();
+        let id = entity.id;
+        document
+            .entities
+            .get_mut(&id)
+            .unwrap()
+            .authored
+            .visual
+            .rotation = 0.0;
+        document.normalize_schema_version();
+        let unturned = plan_nodes(
+            &document,
+            &snapshot,
+            &imported.correspondence,
+            &HostOptions::default(),
+        )
+        .unwrap();
+        let set = unturned
+            .steps
+            .iter()
+            .find(|step| step.params.get("rotation").is_some())
+            .unwrap();
+        assert_eq!(set.params["rotation"], json!(0.0));
+        assert_eq!(
+            (&set.params["x"], &set.params["y"]),
+            (&json!(100.0), &json!(100.0))
+        );
+        let identity = plan_nodes(
+            &imported.document,
+            &snapshot,
+            &imported.correspondence,
+            &HostOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            identity
+                .steps
+                .iter()
+                .all(|step| step.params.get("rotation").is_none())
+        );
+    }
+    // A non-right angle stays unsupported and unmapped.
+    let imported = import_nodes(
+        &rotated_snapshot(30.0, 97.68, 111.34),
+        &NodeCorrespondence::default(),
+    )
+    .unwrap();
+    let entity = imported.document.entities.values().next().unwrap();
+    assert_eq!(entity.authored.visual.rotation, 0.0);
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .any(|entry| entry.pointer.ends_with("/rotation")
+                && matches!(entry.status, Fidelity::Unsupported { .. }))
+    );
+}
+
+#[test]
+fn rotated_layers_are_created_with_their_rotated_origin() {
+    use nuif_core::{EntityKind, ShapeKind, SizeIntent};
+    let snapshot = rotated_snapshot(0.0, 0.0, 0.0);
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let mut document = imported.document.clone();
+    let turned = EntityId::new(6_060);
+    let mut entity = nuif_core::Entity::new(turned, EntityKind::Shape(ShapeKind::Rectangle));
+    entity.name = Some("Turned".to_owned());
+    entity.authored.width = SizeIntent::Fixed(40.0);
+    entity.authored.height = SizeIntent::Fixed(20.0);
+    entity.authored.position = nuif_core::Point { x: 100.0, y: 100.0 };
+    entity.authored.visual.rotation = -90.0;
+    document.entities.insert(turned, entity);
+    document.roots.push(turned);
+    document.normalize_schema_version();
+    let plan = plan_nodes(
+        &document,
+        &snapshot,
+        &imported.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let create = plan
+        .steps
+        .iter()
+        .find(|step| step.command == "node.create")
+        .unwrap();
+    let props = &create.params["props"];
+    assert_eq!(props["rotation"], json!(90.0));
+    assert_eq!((&props["x"], &props["y"]), (&json!(110.0), &json!(130.0)));
+
+    let mut skewed = document.clone();
+    skewed
+        .entities
+        .get_mut(&turned)
+        .unwrap()
+        .authored
+        .visual
+        .rotation = 30.0;
+    assert!(matches!(
+        plan_nodes(
+            &skewed,
+            &snapshot,
+            &imported.correspondence,
+            &HostOptions::default()
+        ),
+        Err(AdapterError::UnsupportedDocument(_))
+    ));
+}
