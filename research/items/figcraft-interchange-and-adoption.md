@@ -224,6 +224,20 @@ non-top vertical alignment because the result could not be verified. Editing
 a text's characters adds `overrides: ["characters"]`, which FigCraft uses to
 keep text edits through instance swaps.
 
+Component probes with the same CLI found three read surfaces of different
+completeness. `node.get` reports a component's `componentPropertyDefinitions`
+(boolean and text; variant properties live in variant names such as
+`Size=Large` and in `component.properties`), an instance's `mainComponent`,
+non-variant `componentProperties`, materialized children with their own ids,
+and `overrides` as group names (`fills`, `padding`, `textStyle`, …) on the
+instance and on each changed child. It does not report which layer a property
+drives, nor which main-component layer a materialized child copies. The saved
+file is a zip whose `document.json` (`format: "figcraft"`, `version: 1`)
+records both: `prop_refs` (for example `{"characters": "Text"}`) on bound
+layers and `source` on materialized instance children, together with text
+case and the other properties `node.get` omits. Generated component code
+(`inspect.componentCode`) shows the bindings only as source text.
+
 Carrying every FigCraft-only property as an opaque `preserved_unrenderable`
 extension would give FigCraft lossless self-round-trips with current code but no
 value to other consumers, and approaches the stop condition "semantic model
@@ -247,3 +261,6 @@ implementation.
 - Could `node.get` report vertical alignment, case, paragraph spacing and
   indent, and OpenType features, so that plain text can be verified as
   lossless?
+- Should component bindings be read from the saved `document.json`, whose
+  format is versioned but undocumented, or should `node.get` report
+  `prop_refs` and `source`?
