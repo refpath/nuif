@@ -26,6 +26,10 @@ fn path(directory: &Path, name: &str) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end composition of every command keeps the shared files visible"
+)]
 fn css_tokens_and_figcraft_commands_compose() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
@@ -115,6 +119,37 @@ fn css_tokens_and_figcraft_commands_compose() {
         &path(dir, "linked.json"),
     ]);
     assert!(link.contains("\"linked_variables\": 1"));
+
+    let nodes = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../adapters/figcraft/fixtures/nodes-card.json"
+    );
+    let imported = ok(&[
+        "figcraft",
+        "nodes-import",
+        "--snapshot",
+        nodes,
+        "--output",
+        &path(dir, "layers.nuif.json"),
+        "--correspondence-out",
+        &path(dir, "layers-c.json"),
+    ]);
+    assert!(imported.contains("\"repaired\""));
+    let layer_plan = ok(&[
+        "figcraft",
+        "nodes-plan",
+        "--document",
+        &path(dir, "layers.nuif.json"),
+        "--snapshot",
+        nodes,
+        "--correspondence",
+        &path(dir, "layers-c.json"),
+        "--script",
+        &path(dir, "layers-script.json"),
+        "--plan",
+        &path(dir, "layers-plan.json"),
+    ]);
+    assert!(layer_plan.contains("\"steps\": 6"));
 
     let refused = nuif(&[
         "figcraft",

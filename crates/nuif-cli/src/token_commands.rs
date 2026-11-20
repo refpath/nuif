@@ -7,8 +7,9 @@
 use super::{CliError, load_document, print_json, read_input, write_document, write_output};
 use nuif_css_tokens::{CssSource, CssTokenProfile, RetainedSources};
 use nuif_figcraft::{
-    HostOptions, VariablesCorrespondence, VariablesPlan, VariablesSnapshot, bind_results,
-    import_snapshot_with, link_correspondence, parse_snapshot, plan_variables_with,
+    HostOptions, NodeCorrespondence, NodePlan, VariablesCorrespondence, VariablesPlan,
+    VariablesSnapshot, bind_node_results, bind_results, import_nodes, import_snapshot_with,
+    link_correspondence, parse_node_snapshot, parse_snapshot, plan_nodes, plan_variables_with,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -321,10 +322,103 @@ pub(super) fn figcraft(args: &[String]) -> Result<(), CliError> {
             correspondence.remap(&remapped);
             write_json(flags.required("correspondence-out")?, &correspondence)
         }
+        "nodes-import" => {
+            flags.only(
+                &[
+                    "snapshot",
+                    "output",
+                    "correspondence",
+                    "correspondence-out",
+                    "report",
+                ],
+                false,
+            )?;
+            let snapshot = parse_node_snapshot(&read_input(flags.required("snapshot")?)?)
+                .map_err(|error| adapter("FIGCRAFT_SNAPSHOT_INVALID", &error))?;
+            let correspondence: NodeCorrespondence = flags.optional("correspondence").map_or_else(
+                || Ok(NodeCorrespondence::default()),
+                |path| read_json(path, "correspondence"),
+            )?;
+            let imported = import_nodes(&snapshot, &correspondence)
+                .map_err(|error| adapter("FIGCRAFT_IMPORT_FAILED", &error))?;
+            write_document(flags.required("output")?, &imported.document)?;
+            if let Some(path) = flags.optional("correspondence-out") {
+                write_json(path, &imported.correspondence)?;
+            }
+            if let Some(path) = flags.optional("report") {
+                write_json(path, &imported.report)?;
+            }
+            print_json(&json!({"status": "ok", "repaired": imported.repaired}))
+        }
+        "nodes-plan" => {
+            flags.only(
+                &[
+                    "document",
+                    "snapshot",
+                    "correspondence",
+                    "options",
+                    "script",
+                    "plan",
+                    "report",
+                ],
+                false,
+            )?;
+            let document = load_document(flags.required("document")?)?;
+            let snapshot = parse_node_snapshot(&read_input(flags.required("snapshot")?)?)
+                .map_err(|error| adapter("FIGCRAFT_SNAPSHOT_INVALID", &error))?;
+            let correspondence: NodeCorrespondence = flags.optional("correspondence").map_or_else(
+                || Ok(NodeCorrespondence::default()),
+                |path| read_json(path, "correspondence"),
+            )?;
+            let plan = plan_nodes(
+                &document,
+                &snapshot,
+                &correspondence,
+                &read_options(&flags)?,
+            )
+            .map_err(|error| adapter("FIGCRAFT_PLAN_FAILED", &error))?;
+            write_json(flags.required("script")?, &plan.steps)?;
+            write_json(flags.required("plan")?, &plan)?;
+            if let Some(path) = flags.optional("report") {
+                write_json(path, &plan.report)?;
+            }
+            print_json(&json!({"status": "ok", "steps": plan.steps.len()}))
+        }
+        "nodes-bind" => {
+            flags.only(&["plan", "results", "correspondence-out"], false)?;
+            let plan: NodePlan = read_json(flags.required("plan")?, "plan")?;
+            let output = String::from_utf8(read_input(flags.required("results")?)?)
+                .map_err(|error| CliError::new(1, "RESULTS_UTF8_INVALID", error.to_string()))?;
+            let lines: Vec<Value> = output
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()
+                .map_err(|error| CliError::new(1, "JSON_INVALID", format!("results: {error}")))?;
+            if lines.len() < plan.steps.len() {
+                return Err(CliError::new(
+                    3,
+                    "FIGCRAFT_RESULTS_SHORT",
+                    "fewer result lines than steps",
+                ));
+            }
+            let results: Vec<Option<String>> = lines[..plan.steps.len()]
+                .iter()
+                .map(|line| {
+                    let id = &line["result"]["id"];
+                    id.as_u64()
+                        .map(|id| id.to_string())
+                        .or_else(|| id.as_str().map(str::to_owned))
+                })
+                .collect();
+            let bound = bind_node_results(&plan, &results)
+                .map_err(|error| adapter("FIGCRAFT_BIND_FAILED", &error))?;
+            write_json(flags.required("correspondence-out")?, &bound)
+        }
         _ => Err(CliError::new(
             2,
             "USAGE",
-            "usage: nuif figcraft import|link|plan|bind|remap (see crates/nuif-cli/src/token_commands.rs)",
+            "usage: nuif figcraft import|link|plan|bind|remap|nodes-import|nodes-plan|nodes-bind (see crates/nuif-cli/src/token_commands.rs)",
         )),
     }
 }
