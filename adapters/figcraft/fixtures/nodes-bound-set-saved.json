@@ -1,0 +1,152 @@
+{
+  "format": "figcraft",
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Page 1",
+      "type": "page"
+    },
+    "10": {
+      "id": 10,
+      "name": "Button",
+      "type": "componentSet"
+    },
+    "11": {
+      "id": 11,
+      "name": "Tone=Danger",
+      "type": "component"
+    },
+    "12": {
+      "id": 12,
+      "name": "Square",
+      "source": 5,
+      "type": "instance"
+    },
+    "14": {
+      "id": 14,
+      "name": "Label",
+      "type": "text"
+    },
+    "15": {
+      "id": 15,
+      "name": "Square",
+      "source": 4,
+      "type": "rectangle"
+    },
+    "16": {
+      "id": 16,
+      "name": "Button",
+      "source": 6,
+      "type": "instance"
+    },
+    "17": {
+      "id": 17,
+      "name": "Dot",
+      "source": 7,
+      "type": "instance"
+    },
+    "18": {
+      "id": 18,
+      "name": "Dot",
+      "source": 8,
+      "type": "ellipse"
+    },
+    "19": {
+      "id": 19,
+      "name": "Label",
+      "source": 9,
+      "type": "text"
+    },
+    "2": {
+      "id": 2,
+      "name": "Dot",
+      "type": "ellipse"
+    },
+    "20": {
+      "id": 20,
+      "name": "Button",
+      "source": 11,
+      "type": "instance"
+    },
+    "23": {
+      "id": 23,
+      "name": "Label",
+      "source": 14,
+      "type": "text"
+    },
+    "24": {
+      "id": 24,
+      "name": "Square",
+      "source": 12,
+      "type": "instance"
+    },
+    "25": {
+      "id": 25,
+      "name": "Square",
+      "source": 15,
+      "type": "rectangle"
+    },
+    "26": {
+      "id": 26,
+      "name": "Button",
+      "source": 6,
+      "type": "instance"
+    },
+    "27": {
+      "id": 27,
+      "name": "Dot",
+      "source": 7,
+      "type": "instance"
+    },
+    "28": {
+      "id": 28,
+      "name": "Dot",
+      "source": 8,
+      "type": "ellipse"
+    },
+    "29": {
+      "id": 29,
+      "name": "Label",
+      "source": 9,
+      "type": "text"
+    },
+    "3": {
+      "id": 3,
+      "name": "Dot",
+      "type": "component"
+    },
+    "4": {
+      "id": 4,
+      "name": "Square",
+      "type": "rectangle"
+    },
+    "5": {
+      "id": 5,
+      "name": "Square",
+      "type": "component"
+    },
+    "6": {
+      "id": 6,
+      "name": "Tone=Primary",
+      "type": "component"
+    },
+    "7": {
+      "id": 7,
+      "name": "Dot",
+      "source": 3,
+      "type": "instance"
+    },
+    "8": {
+      "id": 8,
+      "name": "Dot",
+      "source": 2,
+      "type": "ellipse"
+    },
+    "9": {
+      "id": 9,
+      "name": "Label",
+      "type": "text"
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,52 @@
+{
+  "collections": [
+    {
+      "id": "VariableCollectionId:1",
+      "modes": [
+        {
+          "id": "VariableCollectionId:1/mode1",
+          "name": "Light"
+        }
+      ],
+      "name": "Theme"
+    }
+  ],
+  "variables": [
+    {
+      "collection": "VariableCollectionId:1",
+      "description": "",
+      "id": "VariableID:1",
+      "name": "primary",
+      "resolvedType": "color",
+      "values": {
+        "VariableCollectionId:1/mode1": {
+          "type": "color",
+          "value": {
+            "a": 1.0,
+            "b": 1.0,
+            "g": 0.3333333432674408,
+            "r": 0.13333334028720856
+          }
+        }
+      }
+    },
+    {
+      "collection": "VariableCollectionId:1",
+      "description": "",
+      "id": "VariableID:2",
+      "name": "danger",
+      "resolvedType": "color",
+      "values": {
+        "VariableCollectionId:1/mode1": {
+          "type": "color",
+          "value": {
+            "a": 1.0,
+            "b": 0.13333334028720856,
+            "g": 0.13333334028720856,
+            "r": 0.8666666746139526
+          }
+        }
+      }
+    }
+  ]
+}

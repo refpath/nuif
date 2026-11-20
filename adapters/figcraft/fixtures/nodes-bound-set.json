@@ -1,0 +1,1033 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 400.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 400.0,
+            "y": 0.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 2,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 3,
+      "name": "Dot",
+      "type": "COMPONENT",
+      "width": 8.0,
+      "x": 400.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 440.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 440.0,
+            "y": 0.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 4,
+          "name": "Square",
+          "type": "RECTANGLE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 5,
+      "name": "Square",
+      "type": "COMPONENT",
+      "width": 8.0,
+      "x": 440.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 114.0,
+        "width": 89.0,
+        "x": -20.0,
+        "y": -20.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 27.0,
+            "width": 49.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "boundVariables": {
+            "fill": "VariableID:1"
+          },
+          "childCount": 2,
+          "clip": true,
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#2255FF",
+              "type": "solid"
+            }
+          ],
+          "height": 27.0,
+          "id": 6,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 4.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              6.0,
+              10.0,
+              6.0,
+              10.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "Tone=Primary",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 49.0,
+          "x": 20.0,
+          "y": 20.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 27.0,
+            "width": 49.0,
+            "x": 0.0,
+            "y": 47.0
+          },
+          "boundVariables": {
+            "fill": "VariableID:2"
+          },
+          "childCount": 2,
+          "clip": true,
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#DD2222",
+              "type": "solid"
+            }
+          ],
+          "height": 27.0,
+          "id": 11,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 4.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              6.0,
+              10.0,
+              6.0,
+              10.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "Tone=Danger",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 49.0,
+          "x": 20.0,
+          "y": 67.0
+        }
+      ],
+      "clip": true,
+      "cornerRadius": 5.0,
+      "dashes": [
+        10.0,
+        5.0
+      ],
+      "height": 114.0,
+      "id": 10,
+      "name": "Button",
+      "strokeAlign": "inside",
+      "strokeWeight": 1.0,
+      "strokes": [
+        {
+          "color": "#9747FF",
+          "type": "solid"
+        }
+      ],
+      "type": "COMPONENT_SET",
+      "width": 89.0,
+      "x": -20.0,
+      "y": -20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 27.0,
+        "width": 49.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "boundVariables": {
+        "fill": "VariableID:1"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 10.0,
+            "y": 6.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 8.0,
+          "id": 7,
+          "mainComponent": 3,
+          "mainComponentName": "Dot",
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 8.0,
+          "x": 10.0,
+          "y": 6.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 17.0,
+            "x": 22.0,
+            "y": 6.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 9,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 17.0,
+          "x": 22.0,
+          "y": 6.0
+        }
+      ],
+      "clip": true,
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 27.0,
+      "id": 6,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          6.0,
+          10.0,
+          6.0,
+          10.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Tone=Primary",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 49.0,
+      "x": 20.0,
+      "y": 20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 27.0,
+        "width": 49.0,
+        "x": 0.0,
+        "y": 47.0
+      },
+      "boundVariables": {
+        "fill": "VariableID:2"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 10.0,
+            "y": 53.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 8.0,
+          "id": 12,
+          "mainComponent": 5,
+          "mainComponentName": "Square",
+          "name": "Square",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 8.0,
+          "x": 10.0,
+          "y": 6.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 17.0,
+            "x": 22.0,
+            "y": 53.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 14,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 17.0,
+          "x": 22.0,
+          "y": 6.0
+        }
+      ],
+      "clip": true,
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#DD2222",
+          "type": "solid"
+        }
+      ],
+      "height": 27.0,
+      "id": 11,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          6.0,
+          10.0,
+          6.0,
+          10.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Tone=Danger",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 49.0,
+      "x": 20.0,
+      "y": 67.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 10.0,
+        "y": 6.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 10.0,
+            "y": 6.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 8,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 7,
+      "mainComponent": 3,
+      "mainComponentName": "Dot",
+      "name": "Dot",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 8.0,
+      "x": 10.0,
+      "y": 6.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 10.0,
+        "y": 53.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 10.0,
+            "y": 53.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 15,
+          "name": "Square",
+          "type": "RECTANGLE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 12,
+      "mainComponent": 5,
+      "mainComponentName": "Square",
+      "name": "Square",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 8.0,
+      "x": 10.0,
+      "y": 6.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 27.0,
+        "width": 49.0,
+        "x": 300.0,
+        "y": 0.0
+      },
+      "boundVariables": {
+        "fill": "VariableID:1"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 6.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 8.0,
+          "id": 17,
+          "mainComponent": 3,
+          "mainComponentName": "Dot",
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 8.0,
+          "x": 10.0,
+          "y": 6.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 17.0,
+            "x": 322.0,
+            "y": 6.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 19,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 17.0,
+          "x": 22.0,
+          "y": 6.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#2255FF",
+          "type": "solid"
+        }
+      ],
+      "height": 27.0,
+      "id": 16,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          6.0,
+          10.0,
+          6.0,
+          10.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 6,
+      "mainComponentName": "Tone=Primary",
+      "name": "Button",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 49.0,
+      "x": 300.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 310.0,
+        "y": 6.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 6.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 18,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 17,
+      "mainComponent": 3,
+      "mainComponentName": "Dot",
+      "name": "Dot",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 8.0,
+      "x": 10.0,
+      "y": 6.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 27.0,
+        "width": 49.0,
+        "x": 300.0,
+        "y": 60.0
+      },
+      "boundVariables": {
+        "fill": "VariableID:2"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 66.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 8.0,
+          "id": 24,
+          "mainComponent": 5,
+          "mainComponentName": "Square",
+          "name": "Square",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 8.0,
+          "x": 10.0,
+          "y": 6.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 17.0,
+            "x": 322.0,
+            "y": 66.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 23,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 17.0,
+          "x": 22.0,
+          "y": 6.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#DD2222",
+          "type": "solid"
+        }
+      ],
+      "height": 27.0,
+      "id": 20,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          6.0,
+          10.0,
+          6.0,
+          10.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 11,
+      "mainComponentName": "Tone=Danger",
+      "name": "Button",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 49.0,
+      "x": 300.0,
+      "y": 60.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 310.0,
+        "y": 66.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 66.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 25,
+          "name": "Square",
+          "type": "RECTANGLE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 24,
+      "mainComponent": 5,
+      "mainComponentName": "Square",
+      "name": "Square",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 8.0,
+      "x": 10.0,
+      "y": 6.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 27.0,
+        "width": 49.0,
+        "x": 300.0,
+        "y": 120.0
+      },
+      "boundVariables": {
+        "fill": "VariableID:2"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 126.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 8.0,
+          "id": 27,
+          "mainComponent": 3,
+          "mainComponentName": "Dot",
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 8.0,
+          "x": 10.0,
+          "y": 6.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 17.0,
+            "x": 322.0,
+            "y": 126.0
+          },
+          "characters": "Go",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 29,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 17.0,
+          "x": 22.0,
+          "y": 6.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#DD2222",
+          "type": "solid"
+        }
+      ],
+      "height": 27.0,
+      "id": 26,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          6.0,
+          10.0,
+          6.0,
+          10.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 6,
+      "mainComponentName": "Tone=Primary",
+      "name": "Button",
+      "overrides": [
+        "fills"
+      ],
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 49.0,
+      "x": 300.0,
+      "y": 120.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 310.0,
+        "y": 126.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 8.0,
+            "width": 8.0,
+            "x": 310.0,
+            "y": 126.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#D9D9D9",
+              "type": "solid"
+            }
+          ],
+          "height": 8.0,
+          "id": 28,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 8.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 8.0,
+      "id": 27,
+      "mainComponent": 3,
+      "mainComponentName": "Dot",
+      "name": "Dot",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 8.0,
+      "x": 10.0,
+      "y": 6.0
+    }
+  ]
+}

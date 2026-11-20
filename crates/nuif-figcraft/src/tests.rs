@@ -2610,3 +2610,146 @@ fn styled_text_maps_and_keeps_its_named_style() {
     .unwrap_err();
     assert!(format!("{refused}").contains("named style"));
 }
+
+const BOUND_SET: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-bound-set.json");
+const BOUND_SET_SAVED: &str =
+    include_str!("../../../adapters/figcraft/fixtures/nodes-bound-set-saved.json");
+const BOUND_SET_VARIABLES: &str =
+    include_str!("../../../adapters/figcraft/fixtures/variables-bound-set.json");
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks variant overrides, instance rebinding, identity and a rebind plan"
+)]
+fn variants_and_instances_rebind_and_swap_through_overrides() {
+    use nuif_core::{BoundProperty, EntityKind, OverrideValue};
+    let variables = import_snapshot(
+        &parse_snapshot(BOUND_SET_VARIABLES.as_bytes()).unwrap(),
+        &VariablesCorrespondence::default(),
+    )
+    .unwrap();
+    let context = VariablesContext {
+        tokens: variables.document,
+        correspondence: variables.correspondence,
+    };
+    let supplement = parse_saved_document(BOUND_SET_SAVED.as_bytes()).unwrap();
+    let snapshot = parse_node_snapshot(BOUND_SET.as_bytes()).unwrap();
+    let node_context = NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&context),
+    };
+    let imported =
+        import_nodes_in(&snapshot, &NodeCorrespondence::default(), node_context).unwrap();
+    let document = &imported.document;
+    let token = |name: &str| {
+        document
+            .tokens
+            .values()
+            .find(|token| token.name == name)
+            .unwrap()
+            .id
+    };
+    let component = |name: &str| {
+        document
+            .entities
+            .values()
+            .find(|entity| {
+                entity.kind == EntityKind::Component && entity.name.as_deref() == Some(name)
+            })
+            .unwrap()
+    };
+    let button = component("Button");
+    let definition = button.authored.component.as_ref().unwrap();
+    assert_eq!(definition.variants.len(), 1);
+    let values: Vec<&OverrideValue> = definition.variants[0]
+        .overrides
+        .iter()
+        .map(|item| &item.value)
+        .collect();
+    // The Danger variant binds the fill to another variable and shows
+    // another icon component; the literal fill follows the binding.
+    assert_eq!(
+        values,
+        [
+            &OverrideValue::Binding {
+                property: BoundProperty::Fill,
+                token: Some(token("danger")),
+            },
+            &OverrideValue::Component(component("Square").id),
+        ]
+    );
+    // The rebound instance carries a binding override and no literal.
+    let rebound = instance_named(document, 120.0);
+    let overrides = &rebound.authored.instance.as_ref().unwrap().overrides;
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(
+        overrides[0].value,
+        OverrideValue::Binding {
+            property: BoundProperty::Fill,
+            token: Some(token("danger")),
+        }
+    );
+    // NUIF's expansion agrees with what FigCraft shows.
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .all(|entry| !entry.pointer.ends_with("/children")
+                || !matches!(entry.status, Fidelity::Approximated { .. })),
+        "{:?}",
+        imported.report.fidelity
+    );
+    let expanded = nuif_core::expand_instances(document).unwrap().document;
+    let danger = instance_named(document, 60.0);
+    assert_eq!(
+        expanded.entities[&danger.id].authored.fill,
+        expanded.entities[&rebound.id].authored.fill
+    );
+
+    // Identity and a no-op round trip.
+    let identity = plan_nodes_in(
+        document,
+        &snapshot,
+        &imported.correspondence,
+        &HostOptions::default(),
+        node_context,
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current = import_nodes_in(&host, &NodeCorrespondence::default(), node_context).unwrap();
+    assert_eq!(&current.document, document);
+
+    // Rebinding the plain instance's fill is one variable.bind on it.
+    let mut edited = current.document.clone();
+    let rebinding = instance_named(&edited, 0.0).id;
+    edited
+        .entities
+        .get_mut(&rebinding)
+        .unwrap()
+        .authored
+        .instance = Some(nuif_core::InstanceState {
+        parameters: BTreeMap::new(),
+        overrides: vec![nuif_core::Override {
+            path: Vec::new(),
+            value: OverrideValue::Binding {
+                property: BoundProperty::Fill,
+                token: Some(token("danger")),
+            },
+        }],
+    });
+    let plan = plan_nodes_in(
+        &edited,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        node_context,
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].command, "variable.bind");
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let reread = import_nodes_in(&after, &plan.planned_correspondence, node_context).unwrap();
+    assert_eq!(reread.document, edited);
+}

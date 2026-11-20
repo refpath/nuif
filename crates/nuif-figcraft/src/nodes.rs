@@ -275,12 +275,20 @@ fn component_definition_with(
 /// Layer ids of components this profile maps: standalone (not in a set),
 /// reachable through frames, not inside another component, and with only
 /// boolean and text properties.
-fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
-    fn scan(node: &Value, in_component: bool, out: &mut BTreeSet<String>) {
+fn mappable_components(
+    roots: &[Value],
+    token_of: &dyn Fn(&str) -> Option<EntityId>,
+) -> BTreeSet<String> {
+    fn scan(
+        node: &Value,
+        in_component: bool,
+        token_of: &dyn Fn(&str) -> Option<EntityId>,
+        out: &mut BTreeSet<String>,
+    ) {
         match node_type(node) {
             "FRAME" => {
                 for child in children(node) {
-                    scan(child, in_component, out);
+                    scan(child, in_component, token_of, out);
                 }
             }
             "COMPONENT" if !in_component && component_definition(node).is_some() => {
@@ -288,17 +296,19 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
                     out.insert(id);
                 }
                 for child in children(node) {
-                    scan(child, true, out);
+                    scan(child, true, token_of, out);
                 }
             }
             // A fitting set maps as one component (RFC 0018 variants).
             "COMPONENT_SET" if !in_component => {
-                if let Ok(shape) = set_shape(node)
+                // Swapped nested components are checked once the mapped
+                // set is known (below).
+                if let Ok(shape) = set_shape(node, token_of, &|_| Some(EntityId::new(1)))
                     && let Ok(id) = host_id(node)
                 {
                     out.insert(id);
                     for child in children(shape.default) {
-                        scan(child, true, out);
+                        scan(child, true, token_of, out);
                     }
                 }
             }
@@ -307,7 +317,7 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
     }
     let mut out = BTreeSet::new();
     for root in roots {
-        scan(root, false, &mut out);
+        scan(root, false, token_of, &mut out);
     }
     // Instance-swap defaults must name a mapped component or a variant of a
     // mapped set; drop components whose defaults do not, until none change.
@@ -333,10 +343,16 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
                             .any(|variant| host_id(variant).ok().as_deref() == Some(id))
                 })
         };
+        let component_of = |id: &str| resolvable(id).then_some(EntityId::new(1));
         let failing: Vec<String> = out
             .iter()
             .filter(|id| {
                 nodes.get(id.as_str()).is_some_and(|node| {
+                    if node_type(node) == "COMPONENT_SET"
+                        && set_shape(node, token_of, &component_of).is_err()
+                    {
+                        return true;
+                    }
                     let definitions = if node_type(node) == "COMPONENT_SET" {
                         children(node).first()
                     } else {
@@ -381,23 +397,108 @@ fn variant_values(name: &str) -> Option<Vec<(String, String)>> {
     Some(values)
 }
 
+/// Removes literal overrides whose properties are all bound by a binding
+/// override on the same layer: the binding determines them.
+fn drop_bound_literals(overrides: &mut Vec<Override>) {
+    let bound: BTreeSet<(Vec<EntityId>, nuif_core::BoundProperty)> = overrides
+        .iter()
+        .filter_map(|item| match item.value {
+            OverrideValue::Binding {
+                property,
+                token: Some(_),
+            } => Some((item.path.clone(), property)),
+            _ => None,
+        })
+        .collect();
+    overrides.retain(|item| {
+        let properties = item.value.bound_properties();
+        properties.is_empty()
+            || !properties
+                .iter()
+                .all(|property| bound.contains(&(item.path.clone(), *property)))
+    });
+}
+
+/// Host ids to NUIF ids while comparing layers: definition layers, variables
+/// (to tokens) and components (for swapped nested instances).
+struct Resolvers<'a> {
+    definition: &'a dyn Fn(&Value) -> Option<EntityId>,
+    token: &'a dyn Fn(&str) -> Option<EntityId>,
+    component: &'a dyn Fn(&str) -> Option<EntityId>,
+}
+
+/// Binding overrides for the `boundVariables` fields where `node` differs
+/// from `source`; `Err` when a field or variable does not map.
+fn binding_overrides(
+    source: &Value,
+    node: &Value,
+    path: &[EntityId],
+    token_of: &dyn Fn(&str) -> Option<EntityId>,
+) -> Result<Vec<Override>, String> {
+    let empty = Map::new();
+    let before = source
+        .get("boundVariables")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let after = node
+        .get("boundVariables")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let text = node_type(node) == "TEXT";
+    let mut out = Vec::new();
+    for field in before.keys().chain(after.keys()) {
+        if before.get(field) == after.get(field) {
+            continue;
+        }
+        let properties = bound_properties_of(field, text);
+        if properties.is_empty() {
+            return Err(format!(
+                "a variable binding of {field} is outside the profile"
+            ));
+        }
+        let token = match after.get(field).and_then(Value::as_str) {
+            Some(variable) => Some(
+                token_of(variable).ok_or_else(|| format!("variable {variable} is not mapped"))?,
+            ),
+            None => None,
+        };
+        for property in properties {
+            let item = Override {
+                path: path.to_vec(),
+                value: OverrideValue::Binding {
+                    property: *property,
+                    token,
+                },
+            };
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Overrides that turn the default variant's tree into `variant`'s, with
 /// definition ids from `id_of`; `Err` when the trees do not correspond one
 /// to one or differ in properties overrides cannot express.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one comparison per mapped property keeps every mismatch next to its override"
+)]
 fn variant_overrides(
     default: &Value,
     variant: &Value,
     root: bool,
     in_flow: bool,
-    id_of: &dyn Fn(&Value) -> Option<EntityId>,
+    resolve: &Resolvers<'_>,
     out: &mut Vec<Override>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<(), String> {
     let mismatch = || "variants do not correspond one to one".to_owned();
+    let nested = node_type(default) == "INSTANCE";
     if node_type(default) != node_type(variant)
-        || children(default).len() != children(variant).len()
+        || (!nested && children(default).len() != children(variant).len())
         || unsupported_properties(default) != unsupported_properties(variant)
-        || default.get("boundVariables") != variant.get("boundVariables")
         || style_references(default) != style_references(variant)
     {
         return Err(mismatch());
@@ -405,8 +506,11 @@ fn variant_overrides(
     let path = if root {
         Vec::new()
     } else {
-        vec![id_of(default).ok_or_else(mismatch)?]
+        vec![(resolve.definition)(default).ok_or_else(mismatch)?]
     };
+    if !nested {
+        out.extend(binding_overrides(default, variant, &path, resolve.token)?);
+    }
     let mut push = |value: OverrideValue| {
         out.push(Override {
             path: path.clone(),
@@ -439,6 +543,25 @@ fn variant_overrides(
                 push(OverrideValue::ClipContent(
                     variant.get("clip").and_then(Value::as_bool) == Some(true),
                 ));
+            }
+        }
+        // A nested instance may show another component; its own state must
+        // otherwise match, and its children follow its component.
+        "INSTANCE" => {
+            if default.get("componentProperties") != variant.get("componentProperties")
+                || default.get("overrides") != variant.get("overrides")
+                || default.get("boundVariables") != variant.get("boundVariables")
+            {
+                return Err(mismatch());
+            }
+            if main_component(default) != main_component(variant) {
+                main_component(default)
+                    .and_then(|main| (resolve.component)(&main))
+                    .ok_or_else(mismatch)?;
+                let target = main_component(variant)
+                    .and_then(|main| (resolve.component)(&main))
+                    .ok_or_else(mismatch)?;
+                push(OverrideValue::Component(target));
             }
         }
         _ => {
@@ -478,10 +601,13 @@ fn variant_overrides(
             return Err("variants place a layer differently".to_owned());
         }
     }
+    if nested {
+        return Ok(());
+    }
     let stacked = matches!(layout_mode(default), "vertical" | "horizontal");
     for (before, after) in children(default).iter().zip(children(variant)) {
         let flows = stacked && before.get("absolute").and_then(Value::as_bool) != Some(true);
-        variant_overrides(before, after, false, flows, id_of, out, faces)?;
+        variant_overrides(before, after, false, flows, resolve, out, faces)?;
     }
     Ok(())
 }
@@ -495,7 +621,11 @@ struct SetShape<'a> {
     variants: Vec<(BTreeMap<String, String>, &'a Value)>,
 }
 
-fn set_shape(node: &Value) -> Result<SetShape<'_>, String> {
+fn set_shape<'a>(
+    node: &'a Value,
+    token_of: &dyn Fn(&str) -> Option<EntityId>,
+    component_of: &dyn Fn(&str) -> Option<EntityId>,
+) -> Result<SetShape<'a>, String> {
     let variants = children(node);
     let default = variants.first().ok_or("the set has no variants")?;
     let mut order: Vec<String> = Vec::new();
@@ -554,7 +684,11 @@ fn set_shape(node: &Value) -> Result<SetShape<'_>, String> {
             variant,
             true,
             true,
-            &|_| Some(EntityId::new(1)),
+            &Resolvers {
+                definition: &|_| Some(EntityId::new(1)),
+                token: token_of,
+                component: component_of,
+            },
             &mut Vec::new(),
             &mut Vec::new(),
         )?;
@@ -687,12 +821,17 @@ fn group_overrides(
 /// Matches an instance's children to its main component's layers by order;
 /// `definition_layers` holds the corresponding layers of the definition tree
 /// (the default variant of a set).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the three parallel layer lists and the id maps are all inputs"
+)]
 fn match_instance_children(
     instance: &[Value],
     main: &[Value],
     definition_layers: &[Value],
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
+    token_of: &dyn Fn(&str) -> Option<EntityId>,
     out: &mut Vec<Override>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<(), String> {
@@ -701,7 +840,6 @@ fn match_instance_children(
     }
     for ((child, source), layer) in instance.iter().zip(main).zip(definition_layers) {
         if node_type(child) != node_type(source)
-            || child.get("boundVariables") != source.get("boundVariables")
             || style_references(child) != style_references(source)
         {
             return Err("instance children differ from the main component".to_owned());
@@ -722,6 +860,7 @@ fn match_instance_children(
         if node_type(child) == "INSTANCE" || opaque {
             if has_overrides
                 || child.get("componentProperties") != source.get("componentProperties")
+                || child.get("boundVariables") != source.get("boundVariables")
             {
                 return Err(
                     "overrides of nested instances and opaque layers are outside the profile"
@@ -731,12 +870,14 @@ fn match_instance_children(
             continue;
         }
         group_overrides(child, &[definition], out, faces)?;
+        out.extend(binding_overrides(source, child, &[definition], token_of)?);
         match_instance_children(
             children(child),
             children(source),
             children(layer),
             document,
             ids,
+            token_of,
             out,
             faces,
         )?;
@@ -757,16 +898,18 @@ fn instance_state(
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
     resolve: &dyn Fn(&str) -> Option<EntityId>,
+    token_of: &dyn Fn(&str) -> Option<EntityId>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<Option<InstanceState>, String> {
     let mut state = InstanceState::default();
     // Variable bindings follow the main component; rebinding in an instance
     // is outside the profile.
-    if node.get("boundVariables") != main.get("boundVariables")
-        || style_references(node) != style_references(main)
-    {
-        return Err("variable bindings or styles that differ from the main component".to_owned());
+    if style_references(node) != style_references(main) {
+        return Err("styles that differ from the main component".to_owned());
     }
+    state
+        .overrides
+        .extend(binding_overrides(main, node, &[], token_of)?);
     // The variant an instance shows sets the enum parameters.
     let enums = definition
         .parameters
@@ -821,9 +964,11 @@ fn instance_state(
         children(definition_root),
         document,
         ids,
+        token_of,
         &mut state.overrides,
         faces,
     )?;
+    drop_bound_literals(&mut state.overrides);
     nuif_core::sort_overrides(&mut state.overrides);
     Ok((state != InstanceState::default()).then_some(state))
 }
@@ -1592,7 +1737,17 @@ pub fn import_nodes_in(
     let supplement = context.supplement;
     let completed = complete_snapshot(snapshot);
     let snapshot = &completed;
-    let components = mappable_components(&snapshot.roots);
+    let variable_token = |variable: &str| {
+        context.variables.and_then(|variables| {
+            variables
+                .correspondence
+                .variables
+                .get(variable)
+                .copied()
+                .filter(|token| variables.tokens.tokens.contains_key(token))
+        })
+    };
+    let components = mappable_components(&snapshot.roots, &variable_token);
     let mut walked = Vec::new();
     for root in &snapshot.roots {
         walk(root, None, &components, &mut walked)?;
@@ -1990,7 +2145,8 @@ pub fn import_nodes_in(
         if node_type(item.node) != "COMPONENT_SET" || !components.contains(&item.id) {
             continue;
         }
-        let shape = set_shape(item.node).map_err(AdapterError::InvalidSnapshot)?;
+        let shape = set_shape(item.node, &variable_token, &resolve_component)
+            .map_err(AdapterError::InvalidSnapshot)?;
         let id_of = |layer: &Value| host_id(layer).ok().and_then(|host| ids.get(&host).copied());
         let mut faces = Vec::new();
         let mut variants = Vec::new();
@@ -2001,11 +2157,16 @@ pub fn import_nodes_in(
                 variant,
                 true,
                 true,
-                &id_of,
+                &Resolvers {
+                    definition: &id_of,
+                    token: &variable_token,
+                    component: &resolve_component,
+                },
                 &mut overrides,
                 &mut faces,
             )
             .map_err(AdapterError::InvalidSnapshot)?;
+            drop_bound_literals(&mut overrides);
             nuif_core::sort_overrides(&mut overrides);
             variants.push(ComponentVariant {
                 values: values.clone(),
@@ -2074,6 +2235,7 @@ pub fn import_nodes_in(
                 &document,
                 &ids,
                 &resolve_component,
+                &variable_token,
                 &mut faces,
             ),
             _ => Err("the main component is not mapped".to_owned()),
