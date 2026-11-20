@@ -48,8 +48,9 @@ component (`authored.bindings`).
 `layout`, whole `text`, or a nested instance's `component`) of one
 definition entity named by a path with one entity per component boundary:
 empty for the root, `[d]` for a descendant `d`, `[n, d]` for a descendant
-`d` of nested instance `n`'s component. A path addresses each property at
-most once per override list.
+`d` of nested instance `n`'s component. An override list is ordered by
+path, then property name, and addresses each property of a path once, so it
+has one canonical encoding.
 
 **Instance.** An `Instance` of a defined component may carry
 `authored.instance`: parameter values that differ from the defaults and

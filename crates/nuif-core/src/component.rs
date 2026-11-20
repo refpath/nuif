@@ -341,6 +341,15 @@ pub fn resolve_override_target(
     Some(target)
 }
 
+fn override_key(item: &Override) -> (&[EntityId], &'static str) {
+    (&item.path, item.value.property())
+}
+
+/// Puts overrides in their canonical order: by path, then property.
+pub fn sort_overrides(overrides: &mut [Override]) {
+    overrides.sort_by(|left, right| override_key(left).cmp(&override_key(right)));
+}
+
 fn override_fits(document: &Document, target: &Entity, value: &OverrideValue) -> bool {
     match value {
         OverrideValue::Text(_) => target.authored.text.is_some(),
@@ -371,7 +380,17 @@ fn validate_overrides(
         ));
         return;
     }
-    let mut seen = BTreeSet::new();
+    // One canonical encoding: ordered by path, then property, unrepeated.
+    let ordered = overrides
+        .windows(2)
+        .all(|pair| override_key(&pair[0]) < override_key(&pair[1]));
+    if !ordered {
+        diagnostics.push_capped(Diagnostic::error(
+            code,
+            "overrides must be ordered by path, then property, and not repeat",
+            Some(owner),
+        ));
+    }
     for item in overrides {
         let target = resolve_override_target(document, component, &item.path)
             .and_then(|target| document.entities.get(&target));
@@ -388,17 +407,6 @@ fn validate_overrides(
                 code,
                 format!(
                     "override of {} at path {:?} does not address a fitting definition entity",
-                    item.value.property(),
-                    item.path
-                ),
-                Some(owner),
-            ));
-        }
-        if !seen.insert((item.path.clone(), item.value.property())) {
-            diagnostics.push_capped(Diagnostic::error(
-                code,
-                format!(
-                    "override of {} at path {:?} is repeated",
                     item.value.property(),
                     item.path
                 ),

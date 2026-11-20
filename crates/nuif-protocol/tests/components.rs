@@ -183,12 +183,12 @@ fn operations() -> Vec<Operation> {
                 parameters: BTreeMap::new(),
                 overrides: vec![
                     Override {
-                        path: vec![NESTED, ICON],
-                        value: OverrideValue::Fill(Some(color(1.0, 0.0, 0.0))),
-                    },
-                    Override {
                         path: vec![NESTED],
                         value: OverrideValue::Opacity(0.25),
+                    },
+                    Override {
+                        path: vec![NESTED, ICON],
+                        value: OverrideValue::Fill(Some(color(1.0, 0.0, 0.0))),
                     },
                 ],
             }),
