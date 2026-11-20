@@ -320,7 +320,9 @@ fn trial(host: &Host) -> Result<Value, String> {
     let layers = layers(host)?;
     let components = components(host)?;
     let sets = sets(host)?;
+    let swaps = swaps(host)?;
     let passed = layers["passed"] == json!(true)
+        && swaps["passed"] == json!(true)
         && components["passed"] == json!(true)
         && sets["passed"] == json!(true)
         && create_hash_equal
@@ -348,6 +350,7 @@ fn trial(host: &Host) -> Result<Value, String> {
         "layers": layers,
         "components": components,
         "sets": sets,
+        "swaps": swaps,
         "passed": passed,
     }))
 }
@@ -1116,6 +1119,149 @@ fn sets(host: &Host) -> Result<Value, String> {
         "edit_ok": edit_ok,
         "noop_steps": noop.steps.len(),
         "passed": import_ok && identity_ok && edit_ok,
+    }))
+}
+
+/// Instance-swap scenario: a card component whose nested badge instance
+/// follows an instance-swap property; an instance of it is swapped to
+/// another component from NUIF and re-read equal with an empty plan.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the swap scenario steps share host state"
+)]
+fn swaps(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("swaps.figcraft");
+    let script = vec![
+        command(
+            "node.create",
+            json!({"type": "ellipse", "name": "Dot", "width": 10, "height": 10, "props": {"fills": ["#FF0000"]}}),
+        ),
+        command("component.create", json!({"ids": [{"$step": 0}]})),
+        command(
+            "node.create",
+            json!({"type": "rectangle", "name": "Square", "width": 10, "height": 10, "x": 40, "props": {"fills": ["#00AA00"]}}),
+        ),
+        command("component.create", json!({"ids": [{"$step": 2}]})),
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Card", "width": 120, "height": 40, "y": 100, "props": {"layout": "horizontal", "gap": 4, "padding": [8, 8, 8, 8], "fills": ["#FFFFFF"], "sizingV": "hug"}}),
+        ),
+        command(
+            "instance.create",
+            json!({"component": {"$step": 1}, "parent": {"$step": 4}}),
+        ),
+        command("component.create", json!({"ids": [{"$step": 4}]})),
+        command(
+            "component.addProperty",
+            json!({"id": {"$step": 6}, "name": "Badge", "type": "instanceSwap", "layer": {"$step": 5}}),
+        ),
+        command(
+            "instance.create",
+            json!({"component": {"$step": 6}, "x": 200, "y": 100}),
+        ),
+    ];
+    let built = host.run("swaps-build.json", &script, None, &file)?;
+    let ids: Vec<Value> = [1, 3, 6, 8]
+        .iter()
+        .map(|step| built[*step]["result"]["id"].clone())
+        .collect();
+    let get_all = |ids: &[Value]| -> Vec<CommandStep> {
+        ids.iter()
+            .map(|id| command("node.get", json!({"id": id})))
+            .collect()
+    };
+    let saved = || -> Result<nuif_figcraft::SavedSupplement, String> {
+        let bytes = std::fs::read(&file).map_err(|e| error(&e))?;
+        read_saved_supplement(&bytes).map_err(|e| error(&e))
+    };
+    let options = HostOptions::default();
+    let first = host.run("swaps-get.json", &get_all(&ids), Some(&file), &file)?;
+    let supplement = saved()?;
+    let imported = import_nodes_with(
+        &node_snapshot(&first),
+        &NodeCorrespondence::default(),
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let identity = plan_nodes_with(
+        &imported.document,
+        &node_snapshot(&first),
+        &imported.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = identity.steps.clone();
+    steps.extend(get_all(&ids));
+    let applied = host.run("swaps-identity.json", &steps, Some(&file), &file)?;
+    let after = node_snapshot(&applied[identity.steps.len()..]);
+    let reread = import_nodes_with(&after, &NodeCorrespondence::default(), Some(&saved()?))
+        .map_err(|e| error(&e))?;
+    let identity_ok = reread.repaired.is_empty() && reread.document == imported.document;
+
+    let mut target = reread.document.clone();
+    let square = target
+        .entities
+        .values()
+        .find(|entity| {
+            entity.kind == nuif_core::EntityKind::Component
+                && entity.name.as_deref() == Some("Square")
+        })
+        .map(|entity| entity.id)
+        .ok_or("square component")?;
+    let instance = target
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, nuif_core::EntityKind::Instance { .. })
+                && entity.authored.position.x.to_bits() == 200.0_f64.to_bits()
+        })
+        .map(|entity| entity.id)
+        .ok_or("card instance")?;
+    target
+        .entities
+        .get_mut(&instance)
+        .ok_or("card instance")?
+        .authored
+        .instance = Some(nuif_core::InstanceState {
+        parameters: std::collections::BTreeMap::from([(
+            "Badge".to_owned(),
+            nuif_core::ParameterValue::Component(square),
+        )]),
+        overrides: Vec::new(),
+    });
+    let supplement = saved()?;
+    let swap = plan_nodes_with(
+        &target,
+        &after,
+        &reread.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = swap.steps.clone();
+    steps.extend(get_all(&ids));
+    let applied = host.run("swaps-edit.json", &steps, Some(&file), &file)?;
+    let swapped = node_snapshot(&applied[swap.steps.len()..]);
+    let final_import = import_nodes_with(&swapped, &reread.correspondence, Some(&saved()?))
+        .map_err(|e| error(&e))?;
+    let noop = plan_nodes_with(
+        &target,
+        &swapped,
+        &final_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let nested_main =
+        applied[swap.steps.len() + 3]["result"]["children"][0]["mainComponent"].clone();
+    let swap_ok = final_import.document == target && noop.steps.is_empty() && nested_main == ids[1];
+    Ok(json!({
+        "identity_ok": identity_ok,
+        "swap_steps": swap.steps.len(),
+        "swap_ok": swap_ok,
+        "passed": identity_ok && swap_ok,
     }))
 }
 

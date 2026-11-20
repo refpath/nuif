@@ -1860,3 +1860,100 @@ fn instance_overrides_are_planned_and_reset() {
         ));
     }
 }
+
+const SWAP: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-swap.json");
+const SWAP_SAVED: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-swap-saved.json");
+
+#[test]
+fn instance_swap_properties_map_to_component_parameters() {
+    use nuif_core::{BindingField, EntityKind, ParameterKind, ParameterValue, materialized_id};
+    let snapshot = parse_node_snapshot(SWAP.as_bytes()).unwrap();
+    let supplement = parse_saved_document(SWAP_SAVED.as_bytes()).unwrap();
+    let imported =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let document = &imported.document;
+    let component_named = |name: &str| {
+        document
+            .entities
+            .values()
+            .find(|entity| {
+                entity.kind == EntityKind::Component && entity.name.as_deref() == Some(name)
+            })
+            .unwrap()
+    };
+    let (dot, square, card) = (
+        component_named("Dot"),
+        component_named("Square"),
+        component_named("Card"),
+    );
+    assert_eq!(dot.kind, EntityKind::Component);
+    assert_eq!(
+        card.authored.component.as_ref().unwrap().parameters[0].kind,
+        ParameterKind::Component { default: dot.id }
+    );
+    let nested = card.children[0];
+    assert_eq!(
+        document.entities[&nested].authored.bindings,
+        BTreeMap::from([(BindingField::Component, "Badge".to_owned())])
+    );
+    let swapped = document
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, EntityKind::Instance { component } if component == card.id)
+                && entity.authored.instance.is_some()
+        })
+        .unwrap();
+    assert_eq!(
+        swapped.authored.instance.as_ref().unwrap().parameters,
+        BTreeMap::from([("Badge".to_owned(), ParameterValue::Component(square.id))])
+    );
+    let expanded = nuif_core::expand_instances(document).unwrap().document;
+    assert_eq!(
+        expanded.entities[&materialized_id(swapped.id, &[nested])].kind,
+        EntityKind::Instance {
+            component: square.id
+        }
+    );
+
+    // Swapping back to the default is one property change.
+    let identity = plan_nodes_with(
+        document,
+        &snapshot,
+        &imported.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let mut reverted = current.document.clone();
+    reverted
+        .entities
+        .get_mut(&swapped.id)
+        .unwrap()
+        .authored
+        .instance = None;
+    let plan = plan_nodes_with(
+        &reverted,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].command, "instance.setProperties");
+    let dot_host = current
+        .correspondence
+        .nodes
+        .iter()
+        .find(|(_, entity)| **entity == dot.id)
+        .map(|(host, _)| host.parse::<u64>().unwrap())
+        .unwrap();
+    assert_eq!(
+        plan.steps[0].params["properties"],
+        json!({"Badge": dot_host})
+    );
+}

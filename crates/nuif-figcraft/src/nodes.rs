@@ -225,6 +225,23 @@ fn walk<'a>(
 /// Property definitions of a standalone component (RFC 0018), when every one
 /// is a boolean or text property.
 fn component_definition(node: &Value) -> Option<ComponentDefinition> {
+    component_definition_with(node, &|_| Some(EntityId::new(1)))
+}
+
+/// Host id of a component reference in a property value.
+fn component_reference(value: &Value) -> Option<String> {
+    value
+        .as_u64()
+        .map(|id| id.to_string())
+        .or_else(|| value.as_str().map(str::to_owned))
+}
+
+/// [`component_definition`] with instance-swap defaults resolved to entity
+/// ids by `resolve`.
+fn component_definition_with(
+    node: &Value,
+    resolve: &dyn Fn(&str) -> Option<EntityId>,
+) -> Option<ComponentDefinition> {
     let mut parameters = Vec::new();
     if let Some(definitions) = node.get("componentPropertyDefinitions") {
         for (name, definition) in definitions.as_object()? {
@@ -237,6 +254,9 @@ fn component_definition(node: &Value) -> Option<ComponentDefinition> {
                 }
                 (Some("text"), Some(Value::String(default))) => ParameterKind::Text {
                     default: default.clone(),
+                },
+                (Some("instanceSwap"), Some(default)) => ParameterKind::Component {
+                    default: resolve(&component_reference(default)?)?,
                 },
                 _ => return None,
             };
@@ -289,7 +309,61 @@ fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
     for root in roots {
         scan(root, false, &mut out);
     }
-    out
+    // Instance-swap defaults must name a mapped component or a variant of a
+    // mapped set; drop components whose defaults do not, until none change.
+    let mut nodes: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut stack: Vec<&Value> = roots.iter().collect();
+    while let Some(node) = stack.pop() {
+        if nodes.len() > MAX_NODES * 4 {
+            break;
+        }
+        if let Ok(id) = host_id(node) {
+            nodes.insert(id, node);
+        }
+        stack.extend(children(node));
+    }
+    loop {
+        let resolvable = |id: &str| {
+            out.contains(id)
+                || nodes.values().any(|set| {
+                    node_type(set) == "COMPONENT_SET"
+                        && host_id(set).is_ok_and(|set| out.contains(&set))
+                        && children(set)
+                            .iter()
+                            .any(|variant| host_id(variant).ok().as_deref() == Some(id))
+                })
+        };
+        let failing: Vec<String> = out
+            .iter()
+            .filter(|id| {
+                nodes.get(id.as_str()).is_some_and(|node| {
+                    let definitions = if node_type(node) == "COMPONENT_SET" {
+                        children(node).first()
+                    } else {
+                        Some(*node)
+                    }
+                    .and_then(|node| node.get("componentPropertyDefinitions"))
+                    .and_then(Value::as_object);
+                    definitions.is_some_and(|definitions| {
+                        definitions.values().any(|definition| {
+                            definition.get("type").and_then(Value::as_str) == Some("instanceSwap")
+                                && !definition
+                                    .get("default")
+                                    .and_then(component_reference)
+                                    .is_some_and(|default| resolvable(default.as_str()))
+                        })
+                    })
+                })
+            })
+            .cloned()
+            .collect();
+        if failing.is_empty() {
+            return out;
+        }
+        for id in failing {
+            out.remove(&id);
+        }
+    }
 }
 
 /// Variant property values parsed from a variant name such as
@@ -666,6 +740,10 @@ fn match_instance_children(
 }
 
 /// Instance state of an `INSTANCE` layer of a mapped component.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the instance, its main and definition layers and the id maps are all inputs"
+)]
 fn instance_state(
     node: &Value,
     main: &Value,
@@ -673,6 +751,7 @@ fn instance_state(
     definition: &ComponentDefinition,
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
+    resolve: &dyn Fn(&str) -> Option<EntityId>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<Option<InstanceState>, String> {
     let mut state = InstanceState::default();
@@ -709,6 +788,13 @@ fn instance_state(
                 (ParameterKind::Text { .. }, Value::String(value)) => {
                     ParameterValue::Text(value.clone())
                 }
+                (ParameterKind::Component { .. }, value) => ParameterValue::Component(
+                    component_reference(value)
+                        .and_then(|host| resolve(&host))
+                        .ok_or_else(|| {
+                            format!("instance property {name} names an unmapped component")
+                        })?,
+                ),
                 _ => return Err(format!("instance property {name} has the wrong type")),
             };
             if value != parameter.kind.default_value() {
@@ -1447,6 +1533,15 @@ pub fn import_nodes_with(
             }
         }
     }
+    // A component reference (instance swap) as an entity id: a component,
+    // or the set that owns a variant.
+    let resolve_component = |host: &str| -> Option<EntityId> {
+        let owner = variant_owner.get(host).map_or(host, String::as_str);
+        components
+            .contains(owner)
+            .then(|| ids.get(owner).copied())
+            .flatten()
+    };
     let Some(document_id) = mapping.document else {
         return Err(AdapterError::PlanMismatch);
     };
@@ -1495,7 +1590,7 @@ pub fn import_nodes_with(
             };
             let mut entity = Entity::new(id, entity_kind);
             if kind == "COMPONENT" {
-                entity.authored.component = component_definition(node);
+                entity.authored.component = component_definition_with(node, &resolve_component);
             }
             entity
         } else {
@@ -1712,7 +1807,10 @@ pub fn import_nodes_with(
                             matches!(parameter.kind, ParameterKind::Text { .. })
                                 && entity.authored.text.is_some()
                         }
-                        BindingField::Component => false,
+                        BindingField::Component => {
+                            matches!(parameter.kind, ParameterKind::Component { .. })
+                                && matches!(entity.kind, EntityKind::Instance { .. })
+                        }
                     })
                 });
                 if let Some(bound) = bound {
@@ -1761,9 +1859,19 @@ pub fn import_nodes_with(
             document.assets.entry(asset.id).or_insert(asset);
         }
         let id = ids[&item.id];
+        let shared =
+            component_definition_with(shape.default, &resolve_component).ok_or_else(|| {
+                AdapterError::InvalidSnapshot("a set property is unresolvable".to_owned())
+            })?;
+        let parameters = shape
+            .parameters
+            .into_iter()
+            .filter(|parameter| matches!(parameter.kind, ParameterKind::Enum { .. }))
+            .chain(shared.parameters)
+            .collect();
         if let Some(entity) = document.entities.get_mut(&id) {
             entity.authored.component = Some(ComponentDefinition {
-                parameters: shape.parameters,
+                parameters,
                 variants,
             });
         }
@@ -1807,6 +1915,7 @@ pub fn import_nodes_with(
                 &definition,
                 &document,
                 &ids,
+                &resolve_component,
                 &mut faces,
             ),
             _ => Err("the main component is not mapped".to_owned()),
@@ -2007,6 +2116,7 @@ fn instance_properties(
     component: EntityId,
     wanted: &InstanceState,
     present: &InstanceState,
+    references: &BTreeMap<EntityId, Value>,
 ) -> Result<Map<String, Value>, AdapterError> {
     let definition = document
         .entities
@@ -2027,10 +2137,12 @@ fn instance_properties(
         let value = match value {
             ParameterValue::Boolean(value) => json!(value),
             ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
-            ParameterValue::Component(_) => {
-                return Err(AdapterError::UnsupportedDocument(format!(
-                    "component parameter {name} is outside {NODES_PROFILE_NAME}"
-                )));
+            ParameterValue::Component(target) => {
+                references.get(&target).cloned().ok_or_else(|| {
+                    AdapterError::UnsupportedDocument(format!(
+                        "component parameter {name} names a component that is not in the host"
+                    ))
+                })?
             }
         };
         properties.insert(name.clone(), value);
@@ -2378,7 +2490,8 @@ pub fn plan_nodes_with(
                     )?);
                 }
                 if wanted.parameters != present.parameters {
-                    let properties = instance_properties(document, *after, wanted, present)?;
+                    let properties =
+                        instance_properties(document, *after, wanted, present, &references)?;
                     steps.push(CommandStep {
                         command: "instance.setProperties".to_owned(),
                         params: json!({"ids": [host_ref(&host)], "properties": properties}),
@@ -2484,6 +2597,7 @@ pub fn plan_nodes_with(
                         component,
                         &state,
                         &InstanceState::default(),
+                        &references,
                     )?;
                     steps.push(CommandStep {
                         command: "instance.setProperties".to_owned(),

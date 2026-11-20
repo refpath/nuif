@@ -1,0 +1,469 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 10.0,
+        "width": 10.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#FF0000",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 2,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 10.0,
+      "id": 3,
+      "name": "Dot",
+      "type": "COMPONENT",
+      "width": 10.0,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 10.0,
+        "width": 10.0,
+        "x": 40.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 40.0,
+            "y": 0.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#00AA00",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 4,
+          "name": "Square",
+          "type": "RECTANGLE",
+          "width": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 10.0,
+      "id": 5,
+      "name": "Square",
+      "type": "COMPONENT",
+      "width": 10.0,
+      "x": 40.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 26.0,
+        "width": 120.0,
+        "x": 0.0,
+        "y": 100.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 8.0,
+            "y": 108.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 10.0,
+          "id": 7,
+          "mainComponent": 3,
+          "mainComponentName": "Dot",
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 10.0,
+          "x": 8.0,
+          "y": 8.0
+        }
+      ],
+      "clip": true,
+      "componentPropertyDefinitions": {
+        "Badge": {
+          "default": 3,
+          "type": "instanceSwap"
+        }
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 26.0,
+      "id": 6,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          8.0,
+          8.0,
+          8.0,
+          8.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 120.0,
+      "x": 0.0,
+      "y": 100.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 10.0,
+        "width": 10.0,
+        "x": 8.0,
+        "y": 108.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 8.0,
+            "y": 108.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#FF0000",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 8,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 10.0,
+      "id": 7,
+      "mainComponent": 3,
+      "mainComponentName": "Dot",
+      "name": "Dot",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 10.0,
+      "x": 8.0,
+      "y": 8.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 26.0,
+        "width": 120.0,
+        "x": 200.0,
+        "y": 100.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 208.0,
+            "y": 108.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 10.0,
+          "id": 10,
+          "mainComponent": 5,
+          "mainComponentName": "Square",
+          "name": "Square",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 10.0,
+          "x": 8.0,
+          "y": 8.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Badge": 5
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 26.0,
+      "id": 9,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          8.0,
+          8.0,
+          8.0,
+          8.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 6,
+      "mainComponentName": "Card",
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 120.0,
+      "x": 200.0,
+      "y": 100.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 10.0,
+        "width": 10.0,
+        "x": 208.0,
+        "y": 108.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 208.0,
+            "y": 108.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#00AA00",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 12,
+          "name": "Square",
+          "type": "RECTANGLE",
+          "width": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 10.0,
+      "id": 10,
+      "mainComponent": 5,
+      "mainComponentName": "Square",
+      "name": "Square",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 10.0,
+      "x": 8.0,
+      "y": 8.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 26.0,
+        "width": 120.0,
+        "x": 200.0,
+        "y": 160.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 208.0,
+            "y": 168.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "height": 10.0,
+          "id": 14,
+          "mainComponent": 3,
+          "mainComponentName": "Dot",
+          "name": "Dot",
+          "sizing": {
+            "horizontal": "fixed",
+            "vertical": "fixed"
+          },
+          "type": "INSTANCE",
+          "width": 10.0,
+          "x": 8.0,
+          "y": 8.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Badge": 3
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 26.0,
+      "id": 13,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 4.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          8.0,
+          8.0,
+          8.0,
+          8.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 6,
+      "mainComponentName": "Card",
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 120.0,
+      "x": 200.0,
+      "y": 160.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 10.0,
+        "width": 10.0,
+        "x": 208.0,
+        "y": 168.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 10.0,
+            "width": 10.0,
+            "x": 208.0,
+            "y": 168.0
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#FF0000",
+              "type": "solid"
+            }
+          ],
+          "height": 10.0,
+          "id": 15,
+          "name": "Dot",
+          "type": "ELLIPSE",
+          "width": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "height": 10.0,
+      "id": 14,
+      "mainComponent": 3,
+      "mainComponentName": "Dot",
+      "name": "Dot",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "fixed"
+      },
+      "type": "INSTANCE",
+      "width": 10.0,
+      "x": 8.0,
+      "y": 8.0
+    }
+  ]
+}

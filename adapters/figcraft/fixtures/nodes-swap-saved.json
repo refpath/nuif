@@ -1,0 +1,87 @@
+{
+  "format": "figcraft",
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Page 1",
+      "type": "page"
+    },
+    "10": {
+      "id": 10,
+      "name": "Square",
+      "source": 7,
+      "type": "instance"
+    },
+    "12": {
+      "id": 12,
+      "name": "Square",
+      "source": 4,
+      "type": "rectangle"
+    },
+    "13": {
+      "id": 13,
+      "name": "Card",
+      "source": 6,
+      "type": "instance"
+    },
+    "14": {
+      "id": 14,
+      "name": "Dot",
+      "source": 7,
+      "type": "instance"
+    },
+    "15": {
+      "id": 15,
+      "name": "Dot",
+      "source": 8,
+      "type": "ellipse"
+    },
+    "2": {
+      "id": 2,
+      "name": "Dot",
+      "type": "ellipse"
+    },
+    "3": {
+      "id": 3,
+      "name": "Dot",
+      "type": "component"
+    },
+    "4": {
+      "id": 4,
+      "name": "Square",
+      "type": "rectangle"
+    },
+    "5": {
+      "id": 5,
+      "name": "Square",
+      "type": "component"
+    },
+    "6": {
+      "id": 6,
+      "name": "Card",
+      "type": "component"
+    },
+    "7": {
+      "id": 7,
+      "name": "Dot",
+      "prop_refs": {
+        "mainComponent": "Badge"
+      },
+      "source": 3,
+      "type": "instance"
+    },
+    "8": {
+      "id": 8,
+      "name": "Dot",
+      "source": 2,
+      "type": "ellipse"
+    },
+    "9": {
+      "id": 9,
+      "name": "Card",
+      "source": 6,
+      "type": "instance"
+    }
+  },
+  "version": 1
+}

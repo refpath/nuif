@@ -73,13 +73,17 @@ corner radii or strokes on text.
 ## Components and instances
 
 A `COMPONENT` maps when it is not in a component set, is reachable through
-frames, is not inside another component and has only boolean and text
-properties; its `componentPropertyDefinitions` become parameters and its
-layers its definition tree. `node.get` does not report which layer a property
+frames, is not inside another component and has only boolean, text and
+instance-swap properties; its `componentPropertyDefinitions` become
+parameters and its layers its definition tree. An instance-swap property
+becomes a component parameter whose default (a host component id) must name
+a mapped component or a variant of a mapped set, which resolves to that
+set's component. `node.get` does not report which layer a property
 drives, so bindings are read from the saved file
 (`read_saved_supplement`, `--saved file.figcraft`): its `document.json`
 (`format: "figcraft"`, `version: 1`, bounded to 64 MiB) records `prop_refs`
-(`characters` → text content, `visible` → visibility). Without it the
+(`characters` → text content, `visible` → visibility, `mainComponent` → a
+nested instance's component). Without it the
 component is reported `approximated` at `componentPropertyDefinitions`.
 
 An `INSTANCE` of a mapped component becomes an `Instance`: its non-default
@@ -122,7 +126,8 @@ override. They refuse changes to definitions and bindings, component swaps,
 overrides inside nested instances, rotation and clipping overrides,
 overrides on new instances, structure changes inside components and deleting
 components.
-Instance-swap and slot properties are not mapped yet.
+Instance-swap values are written as host component ids. Slot properties are
+not mapped yet.
 
 ## Opaque layers
 
@@ -187,6 +192,11 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   letter spacing, centre alignment, colour) with a new wrapping caption, each
   followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
   passed on 2026-11-20.
+- Swap tests: a captured card whose nested badge follows an instance-swap
+  property imports with a component parameter, a binding and a swapped
+  instance whose expansion uses the other component; swapping back is one
+  `instance.setProperties` step. The native trial swaps an instance's badge
+  and checks the host's nested instance.
 - Set tests: the captured set imports as one component with an enum
   parameter and a `Large` variant whose overrides are its padding and label
   size; variant instances import their values and expand to the host's
@@ -210,7 +220,7 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-instance-swap and slot properties, definition plans; vector geometry, effects, rotation and variable bindings on
+slot properties, definition plans; vector geometry, effects, rotation and variable bindings on
 layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.
