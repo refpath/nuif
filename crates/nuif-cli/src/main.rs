@@ -79,7 +79,11 @@ const COMMANDS: &[&str] = &[
     "pack",
     "unpack",
     "capture",
+    "css-tokens",
+    "figcraft",
 ];
+
+mod token_commands;
 
 fn main() {
     match run() {
@@ -131,6 +135,8 @@ fn run() -> Result<(), CliError> {
         "pack" => pack(&rest),
         "unpack" => unpack(&rest),
         "capture" => capture(&rest),
+        "css-tokens" => token_commands::css_tokens(&rest),
+        "figcraft" => token_commands::figcraft(&rest),
         _ => Err(usage()),
     }
 }
@@ -1358,7 +1364,7 @@ fn print_capabilities() -> Result<(), CliError> {
         "protocol": "0.0.1",
         "status": "executable",
         "commands": COMMANDS,
-        "adapters": ["html-css-0", "html-css-v0", "svg-0", "dtcg-scalar-0", "canva-design-editing-0", "penpot-v3-0", "react-jsx-0", "svelte-static-0", "figma-plugin-snapshot-0"],
+        "adapters": ["html-css-0", "html-css-v0", "svg-0", "dtcg-scalar-0", "canva-design-editing-0", "penpot-v3-0", "react-jsx-0", "svelte-static-0", "figma-plugin-snapshot-0", "css-tokens-0", "figcraft-variables-0"],
         "containers": ["nuif-package-0", "nuif-cbor-0", "nuif-text-0"],
         "image_profiles": ["nuif-png-rgba8-0", "nuif-png-basic-rgba8-1"],
         "capture_profiles": ["nuif-browser-capture-0", "nuif-screenshot-baseline-0"],

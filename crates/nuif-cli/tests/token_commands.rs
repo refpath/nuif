@@ -1,0 +1,128 @@
+//! End-to-end wiring of `nuif css-tokens` and `nuif figcraft` through the binary.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn nuif(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_nuif"))
+        .args(args)
+        .output()
+        .expect("the nuif binary runs")
+}
+
+fn ok(args: &[&str]) -> String {
+    let output = nuif(args);
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn path(directory: &Path, name: &str) -> String {
+    directory.join(name).to_string_lossy().into_owned()
+}
+
+#[test]
+fn css_tokens_and_figcraft_commands_compose() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let css =
+        ":root {\n  --surface: #ffffff;\n  --radius: 6px;\n}\n.dark {\n  --surface: #171717;\n}\n";
+    fs::write(dir.join("tokens.css"), css).unwrap();
+    fs::write(
+        dir.join("profile.json"),
+        r#"{"collections":[{"name":"Colour","modes":["Light","Dark"]}],"scopes":[{"selector":":root","mode":null},{"selector":".dark","mode":"Dark"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("empty.json"),
+        r#"{"collections":[],"variables":[]}"#,
+    )
+    .unwrap();
+
+    ok(&[
+        "css-tokens",
+        "import",
+        "--profile",
+        &path(dir, "profile.json"),
+        "--output",
+        &path(dir, "tokens.nuif.json"),
+        "--report",
+        &path(dir, "css-report.json"),
+        &path(dir, "tokens.css"),
+    ]);
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("css-report.json")).unwrap()).unwrap();
+    assert_eq!(report[0]["correspondences"].as_array().unwrap().len(), 4);
+
+    fs::create_dir(dir.join("out")).unwrap();
+    let sync = ok(&[
+        "css-tokens",
+        "sync",
+        "--profile",
+        &path(dir, "profile.json"),
+        "--edited",
+        &path(dir, "tokens.nuif.json"),
+        "--output-dir",
+        &path(dir, "out"),
+        &path(dir, "tokens.css"),
+    ]);
+    assert!(sync.contains("\"edits\""));
+    assert_eq!(fs::read_to_string(dir.join("out/tokens.css")).unwrap(), css);
+
+    let plan = ok(&[
+        "figcraft",
+        "plan",
+        "--document",
+        &path(dir, "tokens.nuif.json"),
+        "--snapshot",
+        &path(dir, "empty.json"),
+        "--script",
+        &path(dir, "script.json"),
+        "--plan",
+        &path(dir, "plan.json"),
+    ]);
+    assert!(plan.contains("\"steps\": 5"));
+    let script: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("script.json")).unwrap()).unwrap();
+    assert_eq!(script[0]["command"], "variable.createCollection");
+
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../adapters/figcraft/fixtures/variables-list.json"
+    );
+    ok(&[
+        "figcraft",
+        "import",
+        "--snapshot",
+        fixture,
+        "--output",
+        &path(dir, "host.nuif.json"),
+        "--correspondence-out",
+        &path(dir, "correspondence.json"),
+    ]);
+    let link = ok(&[
+        "figcraft",
+        "link",
+        "--document",
+        &path(dir, "tokens.nuif.json"),
+        "--snapshot",
+        fixture,
+        "--correspondence-out",
+        &path(dir, "linked.json"),
+    ]);
+    assert!(link.contains("\"linked_variables\": 1"));
+
+    let refused = nuif(&[
+        "figcraft",
+        "plan",
+        "--document",
+        &path(dir, "tokens.nuif.json"),
+        "--bogus",
+        "x",
+    ]);
+    assert_eq!(refused.status.code(), Some(2));
+}
