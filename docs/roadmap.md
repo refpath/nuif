@@ -397,4 +397,9 @@ run and permission-cleared real token sheets remain open. The
 `nuif-figcraft-nodes-0` profile maps FigCraft frames, rectangles and ellipses
 with stack auto layout, sizing and one solid fill, carries other layers
 opaquely, keeps identity in `pluginData` with duplicate repair, and passed a
-native layer scenario; text, component and paint semantics wait on their RFCs.
+native layer scenario. Proposed RFC 0016 adds entity visibility, group opacity,
+rotation, corner radii, one solid stroke and clipping as envelope version 3;
+layout excludes hidden entities, exporters refuse what they do not map, CPU
+rendering of the other properties is interim (reported and suppressed), and the
+layer profile maps all but rotation. Text and component semantics wait on their
+RFCs.

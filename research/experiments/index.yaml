@@ -1193,10 +1193,10 @@ experiments:
     continuation:
       class: profile-design
       blocked_by:
-        - the core model has no opacity visibility rotation corner radius stroke gradient effect or multi-run text, so such layers stay unsupported or opaque
+        - proposed RFC 0016 maps visibility opacity corner radius stroke and clipping, but rotation is not converted, CPU rendering of visual properties is interim, and gradients effects and multi-run text stay unsupported or opaque
         - components have no parameters overrides or materialization and variant modelling conflicts with FigCraft component sets
         - text binds only exact font bytes while FigCraft identifies fonts by family and style names
-      next_action: Draft the visual-property RFC (opacity, visibility, rotation, corner radius, strokes, gradients and effects) against Penpot, HTML/CSS, Figma and FigCraft together.
+      next_action: Implement the linked-font text RFC so FigCraft text layers map to Text entities instead of opaque layers.
     acceptance:
       - frames auto layout rectangles text and library instances in one synthetic screen map with a fidelity entry for every mapped or excluded property
       - an unchanged re-import yields zero FigCraft steps and one property change yields only that edit at the same FigCraft node id
