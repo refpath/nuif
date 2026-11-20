@@ -4229,7 +4229,7 @@ fn override_steps(
             _ => None,
         };
         if let Some(partner) = partner
-            && !wanted_map.contains_key(&(item.path.clone(), partner))
+            && !wanted_map.contains_key(&(item.path.clone(), std::borrow::Cow::Borrowed(partner)))
         {
             return Err(unsupported("FigCraft overrides width and height together"));
         }
@@ -4264,6 +4264,23 @@ fn override_steps(
             steps.push(CommandStep {
                 command: "variable.bind".to_owned(),
                 params: json!({"ids": [target], "field": bind_field(*property), "variable": variable}),
+                name: None,
+            });
+            continue;
+        }
+        if let OverrideValue::Parameter { name, value } = &item.value {
+            let value = match value {
+                ParameterValue::Boolean(value) => json!(value),
+                ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
+                ParameterValue::Component(_) => {
+                    return Err(unsupported(
+                        "instance-swap values of nested instances are not planned",
+                    ));
+                }
+            };
+            steps.push(CommandStep {
+                command: "instance.setProperties".to_owned(),
+                params: json!({"ids": [target], "properties": {name.clone(): value}}),
                 name: None,
             });
             continue;
@@ -4382,7 +4399,8 @@ fn override_steps(
             OverrideValue::Rotation(_)
             | OverrideValue::ClipContent(_)
             | OverrideValue::Component(_)
-            | OverrideValue::Binding { .. } => {
+            | OverrideValue::Binding { .. }
+            | OverrideValue::Parameter { .. } => {
                 return Err(unsupported(&format!(
                     "{} overrides are not planned",
                     item.value.property()
@@ -4416,6 +4434,7 @@ fn override_steps(
             OverrideValue::Layout(_) => &["padding", "gap", "alignment"],
             OverrideValue::Text(_) => &["characters", "textStyle", "fills"],
             OverrideValue::Binding { property, .. } => binding_groups(property),
+            OverrideValue::Parameter { .. } => &["props"],
             OverrideValue::Rotation(_)
             | OverrideValue::ClipContent(_)
             | OverrideValue::Component(_) => {

@@ -1594,12 +1594,18 @@ fn component_sets_map_to_one_component_with_variants() {
         BTreeMap::from([("Size".to_owned(), "Large".to_owned())])
     );
     let label = entity_named(document, "Label");
-    let properties: Vec<(&[EntityId], &str)> = large
+    let properties: Vec<(&[EntityId], String)> = large
         .overrides
         .iter()
-        .map(|item| (item.path.as_slice(), item.value.property()))
+        .map(|item| (item.path.as_slice(), item.value.property().into_owned()))
         .collect();
-    assert_eq!(properties, [(&[][..], "layout"), (&[label.id][..], "text")]);
+    assert_eq!(
+        properties,
+        [
+            (&[][..], "layout".to_owned()),
+            (&[label.id][..], "text".to_owned())
+        ]
+    );
     assert!(matches!(
         &large.overrides[1].value,
         OverrideValue::Text(text) if text.size.to_bits() == 16.0_f64.to_bits() && text.content == "Click"

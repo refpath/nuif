@@ -145,13 +145,19 @@ pub enum OverrideValue {
         property: super::BoundProperty,
         token: Option<EntityId>,
     },
+    /// A parameter value of a nested instance.
+    Parameter {
+        name: String,
+        value: ParameterValue,
+    },
 }
 
 impl OverrideValue {
     /// Stable property name, unique per override target.
     #[must_use]
-    pub const fn property(&self) -> &'static str {
-        match self {
+    pub fn property(&self) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow::{Borrowed, Owned};
+        Borrowed(match self {
             Self::Fill(_) => "fill",
             Self::Visible(_) => "visible",
             Self::Opacity(_) => "opacity",
@@ -165,7 +171,8 @@ impl OverrideValue {
             Self::Text(_) => "text",
             Self::Component(_) => "component",
             Self::Binding { property, .. } => super::binding_override_name(*property),
-        }
+            Self::Parameter { name, .. } => return Owned(format!("parameter:{name}")),
+        })
     }
 
     /// Token-bound properties (RFC 0019) this override replaces.
@@ -197,7 +204,8 @@ impl OverrideValue {
             Self::Rotation(_)
             | Self::ClipContent(_)
             | Self::Component(_)
-            | Self::Binding { .. } => &[],
+            | Self::Binding { .. }
+            | Self::Parameter { .. } => &[],
         }
     }
 
@@ -221,6 +229,16 @@ impl OverrideValue {
             Self::Component(value) => {
                 if let EntityKind::Instance { component } = &mut entity.kind {
                     *component = *value;
+                }
+            }
+            Self::Parameter { name, value } => {
+                if matches!(entity.kind, EntityKind::Instance { .. }) {
+                    entity
+                        .authored
+                        .instance
+                        .get_or_insert_with(InstanceState::default)
+                        .parameters
+                        .insert(name.clone(), value.clone());
                 }
             }
             Self::Binding { property, token } => match token {
@@ -398,7 +416,7 @@ pub fn resolve_override_target(
     Some(target)
 }
 
-fn override_key(item: &Override) -> (&[EntityId], &'static str) {
+fn override_key(item: &Override) -> (&[EntityId], std::borrow::Cow<'static, str>) {
     (&item.path, item.value.property())
 }
 
@@ -420,6 +438,14 @@ fn override_fits(document: &Document, target: &Entity, value: &OverrideValue) ->
         OverrideValue::Binding { token, .. } => {
             token.is_none_or(|token| document.tokens.contains_key(&token))
         }
+        OverrideValue::Parameter { name, value } => instance_definition(document, target)
+            .and_then(|(_, definition)| {
+                definition
+                    .parameters
+                    .iter()
+                    .find(|parameter| &parameter.name == name)
+            })
+            .is_some_and(|parameter| parameter.kind.accepts(value)),
         _ => true,
     }
 }
@@ -958,10 +984,11 @@ impl Expander<'_> {
         materialized.authored.bindings.clear();
         for layer in layers {
             for binding in [false, true] {
-                for item in layer
-                    .iter()
-                    .filter(|item| item.path.is_empty() && item.value.is_binding() == binding)
-                {
+                for item in layer.iter().filter(|item| {
+                    item.path.is_empty()
+                        && item.value.is_binding() == binding
+                        && !matches!(item.value, OverrideValue::Parameter { .. })
+                }) {
                     item.value.apply(&mut materialized);
                 }
             }
@@ -1083,7 +1110,8 @@ impl Expander<'_> {
                 .get(&component)
                 .is_some_and(|target| target.authored.component.is_some())
         {
-            let state = source.authored.instance.clone().unwrap_or_default();
+            // Parameter overrides have been merged into the copy's state.
+            let state = entity.authored.instance.clone().unwrap_or_default();
             entity.authored.instance = None;
             return self
                 .instance(&entity, component, &state, &forwarded, &path)

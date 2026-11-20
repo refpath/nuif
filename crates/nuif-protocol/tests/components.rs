@@ -486,3 +486,66 @@ fn documents_without_definitions_are_unchanged_by_expansion() {
     assert_eq!(validate(&document), Vec::new());
     assert_eq!(expand_instances(&document).unwrap().document, document);
 }
+
+#[test]
+fn parameter_overrides_set_nested_instance_values() {
+    let mut document = components();
+    let mut state = InstanceState {
+        parameters: BTreeMap::new(),
+        overrides: vec![
+            Override {
+                path: vec![NESTED],
+                value: OverrideValue::Opacity(0.25),
+            },
+            Override {
+                path: vec![NESTED],
+                value: OverrideValue::Parameter {
+                    name: "Text".to_owned(),
+                    value: ParameterValue::Text("Overridden".to_owned()),
+                },
+            },
+        ],
+    };
+    nuif_core::sort_overrides(&mut state.overrides);
+    apply_patch_with_inverse(
+        &mut document,
+        &patch(vec![Operation::SetInstanceState {
+            entity: PLACED_CARD,
+            value: Some(state),
+        }]),
+    )
+    .unwrap();
+    let expanded = expand_instances(&document).unwrap().document;
+    let label = materialized_id(PLACED_CARD, &[NESTED, LABEL]);
+    assert_eq!(
+        expanded.entities[&label]
+            .authored
+            .text
+            .as_ref()
+            .unwrap()
+            .content,
+        "Overridden"
+    );
+    // An unknown parameter of the nested component is refused.
+    let mut refused = components();
+    let codes = match apply_patch_with_inverse(
+        &mut refused,
+        &patch(vec![Operation::SetInstanceState {
+            entity: PLACED_CARD,
+            value: Some(InstanceState {
+                parameters: BTreeMap::new(),
+                overrides: vec![Override {
+                    path: vec![NESTED],
+                    value: OverrideValue::Parameter {
+                        name: "Colour".to_owned(),
+                        value: ParameterValue::Boolean(true),
+                    },
+                }],
+            }),
+        }]),
+    ) {
+        Err(ApplyError::InvalidResult { codes }) => codes,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert_eq!(codes, ["INSTANCE_OVERRIDE_INVALID"]);
+}
