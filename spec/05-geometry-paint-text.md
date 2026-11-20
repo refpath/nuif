@@ -12,6 +12,19 @@ Geometry follows established 2D vector mathematics: affine transforms, rectangle
 
 Paint supports solid colors, gradients, images, strokes, opacity, clipping/masks and compositing/blend modes. Color values MUST declare a color space; conversions are evaluator responsibilities.
 
+## Entity visual properties (RFC 0016)
+
+Envelope version 3 adds `authored.visual`: visibility (a hidden entity and its
+subtree get no layout box, flow slot or paint), group opacity, centre-pivot
+rotation applied after layout, four circular corner radii with proportional
+clamping, one solid uniform stroke with an explicit `inside`, `center` or
+`outside` alignment that never affects layout, and clipping of descendants.
+Entities paint in containment pre-order: an entity's fill, image and text,
+then its children in `children` order inside its clip, then its stroke, all
+inside its opacity group. An evaluator that does not implement a property
+MUST report it at its pointer and MUST NOT paint the affected subtree as if
+the property were absent.
+
 ## Asset and resource boundary
 
 An asset is a semantic entity with stable `AssetId`. A resource is an immutable
