@@ -114,9 +114,14 @@ Plans set changed instance properties with `instance.setProperties`
 `node.set`, and create instances with `instance.create`, `node.set` (identity
 and placement) and `instance.setProperties`; a variant property value
 switches the instance to that variant, and a set instantiates its default
-variant first. They refuse changes to
-definitions and bindings, instance overrides, component swaps, overrides on
-new instances, structure changes inside components and deleting components.
+variant first. Overrides are written with `node.set` on the instance (root)
+or on the materialized child the definition layer corresponds to, and
+removed with `component.resetOverride` for their groups; width and height
+are overridden together, and a text layer's colour is part of its text
+override. They refuse changes to definitions and bindings, component swaps,
+overrides inside nested instances, rotation and clipping overrides,
+overrides on new instances, structure changes inside components and deleting
+components.
 Instance-swap and slot properties are not mapped yet.
 
 ## Opaque layers
@@ -196,8 +201,8 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   refused; unsupported components and instances stay opaque. The native
   trial builds a component with bound properties and two instances, imports
   it with the saved file (expansion equal to the host's children), writes
-  identity, changes an instance property and creates an instance, then
-  re-reads equal with an empty plan.
+  identity, changes an instance property and creates an instance, then sets
+  and resets overrides, each re-read equal with an empty plan.
 - Text tests: the captured label imports with independent expected values;
   edits emit exactly the changed keys; creation; each plan refusal; seven
   out-of-profile text shapes stay opaque; the edit bookkeeping is ignored.
@@ -205,7 +210,7 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-instance-swap and slot properties, instance override and definition plans; vector geometry, effects, rotation and variable bindings on
+instance-swap and slot properties, definition plans; vector geometry, effects, rotation and variable bindings on
 layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.

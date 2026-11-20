@@ -563,7 +563,13 @@ fn group_overrides(
         match group {
             "characters" | "textStyle" | "fills" if is_text => {
                 if !text_done {
-                    let (text, face) = plain_text(node)?;
+                    // Inside an instance the override groups are read here,
+                    // not by the plain-text check.
+                    let mut layer = node.clone();
+                    if let Some(object) = layer.as_object_mut() {
+                        object.remove("overrides");
+                    }
+                    let (text, face) = plain_text(&layer)?;
                     faces.push(face);
                     push(OverrideValue::Text(text));
                     text_done = true;
@@ -720,6 +726,7 @@ fn instance_state(
         &mut state.overrides,
         faces,
     )?;
+    nuif_core::sort_overrides(&mut state.overrides);
     Ok((state != InstanceState::default()).then_some(state))
 }
 
@@ -1743,6 +1750,7 @@ pub fn import_nodes_with(
                 &mut faces,
             )
             .map_err(AdapterError::InvalidSnapshot)?;
+            nuif_core::sort_overrides(&mut overrides);
             variants.push(ComponentVariant {
                 values: values.clone(),
                 overrides,
@@ -2354,9 +2362,20 @@ pub fn plan_nodes_with(
                 let wanted = entity.authored.instance.as_ref().unwrap_or(&empty);
                 let present = existing.authored.instance.as_ref().unwrap_or(&empty);
                 if wanted.overrides != present.overrides {
-                    return Err(AdapterError::UnsupportedDocument(format!(
-                        "{pointer}: instance overrides are read-only in {NODES_PROFILE_NAME}"
-                    )));
+                    let targets = instance_targets(snapshot, &host, &current.correspondence)
+                        .ok_or_else(|| {
+                            AdapterError::UnsupportedDocument(format!(
+                                "{pointer}: the instance's children do not match its main component"
+                            ))
+                        })?;
+                    steps.extend(override_steps(
+                        document,
+                        &host,
+                        &targets,
+                        &wanted.overrides,
+                        &present.overrides,
+                        &pointer,
+                    )?);
                 }
                 if wanted.parameters != present.parameters {
                     let properties = instance_properties(document, *after, wanted, present)?;
@@ -2707,6 +2726,413 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     }
 }
 
+/// `FigCraft` override groups that `node.set` keys record on an instance
+/// layer, as `node.get` reports them.
+fn override_groups(key: &str, root: bool) -> &'static [&'static str] {
+    match key {
+        "fills" => &["fills"],
+        "visible" => &["visible"],
+        "opacity" => &["opacity"],
+        "cornerRadius" => &["corners"],
+        "strokes" | "strokeWeight" | "strokeAlign" => &["strokes"],
+        "gap" => &["gap"],
+        "padding" => &["padding"],
+        "crossAlign" => &["alignment"],
+        "characters" => &["characters"],
+        "fontFamily" | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign"
+        | "textAutoResize" => &["textStyle"],
+        "width" | "height" | "sizingH" | "sizingV" if !root => &["size"],
+        _ => &[],
+    }
+}
+
+/// Whether the layer at `path` is an instance (`Some(true)`) or a layer
+/// inside one (`Some(false)`).
+fn instance_layer(roots: &[Value], path: &[usize]) -> Option<bool> {
+    for depth in (1..=path.len()).rev() {
+        let mut node = roots.get(path[0])?;
+        for index in &path[1..depth] {
+            node = children(node).get(*index)?;
+        }
+        if node_type(node) == "INSTANCE" {
+            return Some(depth == path.len());
+        }
+    }
+    None
+}
+
+fn track_overrides(node: &mut Value, params: &Map<String, Value>, root: bool) {
+    let mut groups: Vec<String> = node
+        .get("overrides")
+        .and_then(Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    for key in params.keys() {
+        for group in override_groups(key, root) {
+            if !groups.iter().any(|known| known == group) {
+                groups.push((*group).to_owned());
+            }
+        }
+    }
+    if !groups.is_empty() {
+        groups.sort();
+        node["overrides"] = json!(groups);
+    }
+}
+
+/// Restores one override group of an instance layer from the main
+/// component's corresponding layer, as `component.resetOverride` does.
+fn reset_override(roots: &mut [Value], id: &str, group: &str) -> Option<()> {
+    let path = find_path(roots, id)?;
+    // The enclosing instance and the index path from it to the layer.
+    let mut instance_depth = None;
+    for depth in (1..=path.len()).rev() {
+        let mut node = roots.get(path[0])?;
+        for index in &path[1..depth] {
+            node = children(node).get(*index)?;
+        }
+        if node_type(node) == "INSTANCE" {
+            instance_depth = Some(depth);
+            break;
+        }
+    }
+    let instance_depth = instance_depth?;
+    let instance = node_at(roots, &path[..instance_depth])?.clone();
+    let main_path = find_path(roots, &main_component(&instance)?)?;
+    let mut source = node_at(roots, &main_path)?.clone();
+    for index in &path[instance_depth..] {
+        source = children(&source).get(*index)?.clone();
+    }
+    let keys: &[&str] = match group {
+        "fills" => &["fills"],
+        "visible" => &["visible"],
+        "opacity" => &["opacity"],
+        "corners" => &["cornerRadius"],
+        "strokes" => &["strokes", "strokeWeight", "strokeAlign"],
+        "size" => &["width", "height", "sizing"],
+        "characters" => &["characters"],
+        "textStyle" => &[
+            "fontFamily",
+            "fontStyle",
+            "fontSize",
+            "lineHeight",
+            "letterSpacing",
+            "textAlign",
+            "textAutoResize",
+        ],
+        "padding" | "gap" | "alignment" => &["layout"],
+        _ => return None,
+    };
+    let node = node_at(roots, &path)?;
+    let object = node.as_object_mut()?;
+    for key in keys {
+        match source.get(*key) {
+            Some(value) => {
+                object.insert((*key).to_owned(), value.clone());
+            }
+            None => {
+                object.remove(*key);
+            }
+        }
+    }
+    if let Some(Value::Array(groups)) = object.get_mut("overrides") {
+        groups.retain(|known| known != group);
+        if groups.is_empty() {
+            object.remove("overrides");
+        }
+    }
+    Some(())
+}
+
+/// Host ids of an instance's layers by definition entity: the instance
+/// itself for the root and each child matched by order to its main
+/// component's (default variant's) layers.
+fn instance_targets(
+    snapshot: &NodeSnapshot,
+    host: &str,
+    correspondence: &NodeCorrespondence,
+) -> Option<BTreeMap<EntityId, String>> {
+    fn find<'a>(nodes: &'a [Value], id: &str) -> Option<&'a Value> {
+        for node in nodes {
+            if host_id(node).ok().as_deref() == Some(id) {
+                return Some(node);
+            }
+            if let Some(found) = find(children(node), id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    fn parent_of<'a>(nodes: &'a [Value], id: &str) -> Option<&'a Value> {
+        for node in nodes {
+            if children(node)
+                .iter()
+                .any(|child| host_id(child).ok().as_deref() == Some(id))
+            {
+                return Some(node);
+            }
+            if let Some(found) = parent_of(children(node), id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    fn pair(
+        instance: &[Value],
+        definition: &[Value],
+        correspondence: &NodeCorrespondence,
+        out: &mut BTreeMap<EntityId, String>,
+    ) -> Option<()> {
+        if instance.len() != definition.len() {
+            return None;
+        }
+        for (child, layer) in instance.iter().zip(definition) {
+            let entity = correspondence.nodes.get(&host_id(layer).ok()?)?;
+            out.insert(*entity, host_id(child).ok()?);
+            if node_type(child) != "INSTANCE" {
+                pair(children(child), children(layer), correspondence, out)?;
+            }
+        }
+        Some(())
+    }
+    let instance = find(&snapshot.roots, host)?;
+    let main_id = main_component(instance)?;
+    let main = find(&snapshot.roots, &main_id)?;
+    let definition = match parent_of(&snapshot.roots, &main_id) {
+        Some(set) if node_type(set) == "COMPONENT_SET" => children(set).first()?,
+        _ => main,
+    };
+    let mut out = BTreeMap::new();
+    pair(
+        children(instance),
+        children(definition),
+        correspondence,
+        &mut out,
+    )?;
+    Some(out)
+}
+
+/// `node.set` and `component.resetOverride` steps that turn an instance's
+/// `present` overrides into `wanted`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per override property keeps each host mapping and refusal auditable"
+)]
+fn override_steps(
+    document: &Document,
+    host: &str,
+    targets: &BTreeMap<EntityId, String>,
+    wanted: &[Override],
+    present: &[Override],
+    pointer: &str,
+) -> Result<Vec<CommandStep>, AdapterError> {
+    let unsupported = |what: &str| {
+        AdapterError::UnsupportedDocument(format!("{pointer}: {what} in {NODES_PROFILE_NAME}"))
+    };
+    let key = |item: &Override| (item.path.clone(), item.value.property());
+    let wanted_map: BTreeMap<_, &Override> = wanted.iter().map(|item| (key(item), item)).collect();
+    let present_map: BTreeMap<_, &Override> =
+        present.iter().map(|item| (key(item), item)).collect();
+    for item in wanted {
+        let partner = match item.value {
+            OverrideValue::Width(_) => Some("height"),
+            OverrideValue::Height(_) => Some("width"),
+            _ => None,
+        };
+        if let Some(partner) = partner
+            && !wanted_map.contains_key(&(item.path.clone(), partner))
+        {
+            return Err(unsupported("FigCraft overrides width and height together"));
+        }
+    }
+    let target_of = |path: &[EntityId]| -> Result<(Value, Option<EntityId>), AdapterError> {
+        match path {
+            [] => Ok((host_ref(host), None)),
+            [definition] => targets
+                .get(definition)
+                .map(|child| (host_ref(child), Some(*definition)))
+                .ok_or_else(|| unsupported("an override addresses a layer the instance lacks")),
+            _ => Err(unsupported(
+                "overrides inside nested instances are not planned",
+            )),
+        }
+    };
+    let mut steps = Vec::new();
+    let mut sizes: BTreeSet<Vec<EntityId>> = BTreeSet::new();
+    for (entry, item) in &wanted_map {
+        if present_map.get(entry) == Some(item) {
+            continue;
+        }
+        let (target, definition) = target_of(&item.path)?;
+        let mut params = Map::new();
+        match &item.value {
+            OverrideValue::Fill(_)
+                if definition
+                    .and_then(|id| document.entities.get(&id))
+                    .is_some_and(|layer| layer.kind == EntityKind::Text) =>
+            {
+                return Err(unsupported(
+                    "a text layer's colour is part of its text override",
+                ));
+            }
+            OverrideValue::Fill(color) => {
+                let fills = match color {
+                    None => json!([]),
+                    Some(color) => json!([color_hex(color).ok_or_else(|| {
+                        AdapterError::UnrepresentableValue {
+                            pointer: format!("{pointer}/authored/instance"),
+                        }
+                    })?]),
+                };
+                params.insert("fills".to_owned(), fills);
+            }
+            OverrideValue::Visible(value) => {
+                params.insert("visible".to_owned(), json!(value));
+            }
+            OverrideValue::Opacity(value) => {
+                params.insert("opacity".to_owned(), json!(value));
+            }
+            OverrideValue::CornerRadius(radii) => {
+                params.insert(
+                    "cornerRadius".to_owned(),
+                    json!([
+                        radii.top_left,
+                        radii.top_right,
+                        radii.bottom_right,
+                        radii.bottom_left
+                    ]),
+                );
+            }
+            OverrideValue::Stroke(None) => {
+                params.insert("strokes".to_owned(), json!([]));
+            }
+            OverrideValue::Stroke(Some(stroke)) => {
+                let color =
+                    color_hex(&stroke.color).ok_or_else(|| AdapterError::UnrepresentableValue {
+                        pointer: format!("{pointer}/authored/instance"),
+                    })?;
+                params.insert("strokes".to_owned(), json!([color]));
+                params.insert("strokeWeight".to_owned(), json!(stroke.width));
+                let align = match stroke.align {
+                    StrokeAlign::Inside => "inside",
+                    StrokeAlign::Center => "center",
+                    StrokeAlign::Outside => "outside",
+                };
+                params.insert("strokeAlign".to_owned(), json!(align));
+            }
+            OverrideValue::Width(_) | OverrideValue::Height(_) => {
+                if !sizes.insert(item.path.clone()) {
+                    continue;
+                }
+                let layer = definition
+                    .and_then(|id| document.entities.get(&id))
+                    .ok_or_else(|| unsupported("an instance's own size is its placement"))?;
+                let mut resized = layer.clone();
+                for (other, value) in &wanted_map {
+                    if other.0 == item.path {
+                        match &value.value {
+                            OverrideValue::Width(width) => resized.authored.width = width.clone(),
+                            OverrideValue::Height(height) => {
+                                resized.authored.height = height.clone();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if resized.kind == EntityKind::Text {
+                    return Err(unsupported("text sizes follow their auto-resize mode"));
+                }
+                size_params(&resized, &mut params, pointer)?;
+            }
+            OverrideValue::Layout(layout) => {
+                let base = definition
+                    .and_then(|id| document.entities.get(&id))
+                    .map_or_else(LayoutStyle::default, |layer| layer.authored.layout.clone());
+                let base = if definition.is_none() {
+                    layout.clone()
+                } else {
+                    base
+                };
+                if (base.family, base.direction) != (layout.family, layout.direction)
+                    || layout.family != LayoutFamily::Stack
+                {
+                    return Err(unsupported(
+                        "an override cannot change the auto-layout mode",
+                    ));
+                }
+                let mut probe = Entity::new(EntityId::new(1), EntityKind::Container);
+                probe.authored.layout = layout.clone();
+                let mut layout_params_map = Map::new();
+                layout_params(&probe, &mut layout_params_map)?;
+                layout_params_map.remove("layout");
+                params.extend(layout_params_map);
+            }
+            OverrideValue::Text(text) => {
+                let layer = definition
+                    .and_then(|id| document.entities.get(&id))
+                    .ok_or_else(|| unsupported("a text override needs a text layer"))?;
+                let mut probe = layer.clone();
+                probe.authored.text = Some(text.clone());
+                text_params(document, &probe, &mut params, pointer)?;
+            }
+            OverrideValue::Rotation(_)
+            | OverrideValue::ClipContent(_)
+            | OverrideValue::Component(_) => {
+                return Err(unsupported(&format!(
+                    "{} overrides are not planned",
+                    item.value.property()
+                )));
+            }
+        }
+        params.insert("ids".to_owned(), json!([target]));
+        steps.push(CommandStep {
+            command: "node.set".to_owned(),
+            params: Value::Object(params),
+            name: None,
+        });
+    }
+    for (entry, item) in &present_map {
+        if wanted_map.contains_key(entry) {
+            continue;
+        }
+        let (target, _) = target_of(&item.path)?;
+        let groups: &[&str] = match item.value {
+            OverrideValue::Fill(_) => &["fills"],
+            OverrideValue::Visible(_) => &["visible"],
+            OverrideValue::Opacity(_) => &["opacity"],
+            OverrideValue::CornerRadius(_) => &["corners"],
+            OverrideValue::Stroke(_) => &["strokes"],
+            OverrideValue::Width(_) | OverrideValue::Height(_) => {
+                if !sizes.insert(item.path.clone()) {
+                    continue;
+                }
+                &["size"]
+            }
+            OverrideValue::Layout(_) => &["padding", "gap", "alignment"],
+            OverrideValue::Text(_) => &["characters", "textStyle", "fills"],
+            OverrideValue::Rotation(_)
+            | OverrideValue::ClipContent(_)
+            | OverrideValue::Component(_) => {
+                return Err(unsupported("this override cannot be reset"));
+            }
+        };
+        for group in groups {
+            steps.push(CommandStep {
+                command: "component.resetOverride".to_owned(),
+                params: json!({"id": target, "group": group}),
+                name: None,
+            });
+        }
+    }
+    Ok(steps)
+}
+
 /// A new `INSTANCE` layer of `main` as `instance.create` makes it: the main
 /// component's properties and children (with fresh ids), default property
 /// values and no overrides.
@@ -2854,9 +3280,24 @@ fn simulate(
             "node.set" => {
                 for id in &ids {
                     let path = find_path(&roots, id).ok_or_else(|| fail(index))?;
+                    let tracked = instance_layer(&roots, &path);
                     let node = node_at(&mut roots, &path).ok_or_else(|| fail(index))?;
                     apply_props(node, params);
+                    if let Some(root) = tracked {
+                        track_overrides(node, params, root);
+                    }
                 }
+            }
+            "component.resetOverride" => {
+                let id = params
+                    .get("id")
+                    .and_then(|id| reference_id(id, &names))
+                    .ok_or_else(|| fail(index))?;
+                let group = params
+                    .get("group")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                reset_override(&mut roots, &id, group).ok_or_else(|| fail(index))?;
             }
             "edit.delete" => {
                 for id in &ids {

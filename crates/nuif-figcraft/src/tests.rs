@@ -1459,9 +1459,9 @@ fn component_edits_outside_the_profile_are_refused() {
         .overrides
         .push(Override {
             path: Vec::new(),
-            value: OverrideValue::Visible(false),
+            value: OverrideValue::Rotation(15.0),
         });
-    assert!(format!("{}", refused(&overridden)).contains("overrides"));
+    assert!(format!("{}", refused(&overridden)).contains("rotation overrides"));
 
     let mut redefined = current.document.clone();
     let button = entity_named(&redefined, "Button").id;
@@ -1736,4 +1736,127 @@ fn sets_whose_variants_differ_in_structure_stay_opaque() {
             .values()
             .all(|entity| matches!(entity.kind, nuif_core::EntityKind::Unknown(_)))
     );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario sets, resets and refuses overrides on shared host state"
+)]
+fn instance_overrides_are_planned_and_reset() {
+    use nuif_core::{Override, OverrideValue};
+    let (snapshot, supplement) = component_fixture();
+    let first =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let identity = plan_nodes_with(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let plan_for = |document: &Document| {
+        plan_nodes_with(
+            document,
+            &host,
+            &current.correspondence,
+            &HostOptions::default(),
+            Some(&supplement),
+        )
+    };
+    let label = entity_named(&current.document, "Label").id;
+    let icon = entity_named(&current.document, "Icon").id;
+
+    // Hide the icon and restyle the label of the default instance.
+    let mut edited = current.document.clone();
+    let untouched = instance_named(&edited, 60.0).id;
+    let mut text = edited.entities[&label].authored.text.clone().unwrap();
+    text.content = "Override".to_owned();
+    text.size = 14.0;
+    edited
+        .entities
+        .get_mut(&untouched)
+        .unwrap()
+        .authored
+        .instance = Some(nuif_core::InstanceState {
+        parameters: BTreeMap::new(),
+        overrides: {
+            let mut overrides = vec![
+                Override {
+                    path: vec![icon],
+                    value: OverrideValue::Visible(false),
+                },
+                Override {
+                    path: vec![label],
+                    value: OverrideValue::Text(text),
+                },
+            ];
+            nuif_core::sort_overrides(&mut overrides);
+            overrides
+        },
+    });
+    let plan = plan_for(&edited).unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    assert!(plan.steps.iter().all(|step| step.command == "node.set"));
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let reread =
+        import_nodes_with(&after, &plan.planned_correspondence, Some(&supplement)).unwrap();
+    assert_eq!(reread.document, edited);
+
+    // Reset the changed instance's root overrides.
+    let mut reset = current.document.clone();
+    let changed = instance_named(&reset, 0.0).id;
+    reset
+        .entities
+        .get_mut(&changed)
+        .unwrap()
+        .authored
+        .instance
+        .as_mut()
+        .unwrap()
+        .overrides
+        .clear();
+    let plan = plan_for(&reset).unwrap();
+    let groups: Vec<&Value> = plan
+        .steps
+        .iter()
+        .map(|step| &step.params["group"])
+        .collect();
+    assert_eq!(groups, [&json!("fills"), &json!("opacity")]);
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let reread =
+        import_nodes_with(&after, &plan.planned_correspondence, Some(&supplement)).unwrap();
+    assert_eq!(reread.document, reset);
+
+    // Width alone and a text layer's fill have no FigCraft override.
+    for value in [
+        OverrideValue::Width(nuif_core::SizeIntent::Fixed(10.0)),
+        OverrideValue::Fill(None),
+    ] {
+        let mut refused = current.document.clone();
+        refused
+            .entities
+            .get_mut(&untouched)
+            .unwrap()
+            .authored
+            .instance = Some(nuif_core::InstanceState {
+            parameters: BTreeMap::new(),
+            overrides: vec![Override {
+                path: vec![if matches!(value, OverrideValue::Fill(_)) {
+                    label
+                } else {
+                    icon
+                }],
+                value,
+            }],
+        });
+        assert!(matches!(
+            plan_for(&refused),
+            Err(AdapterError::UnsupportedDocument(_))
+        ));
+    }
 }

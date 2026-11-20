@@ -800,7 +800,96 @@ fn components(host: &Host) -> Result<Value, String> {
         && noop.steps.is_empty()
         && mismatched(&final_import.report) == 0;
 
+    // Overrides: hide the icon of the untouched instance, restyle its label,
+    // and reset the root overrides of the changed instance.
+    let mut overridden = target.clone();
+    let label = overridden
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some("Label"))
+        .map(|entity| entity.id)
+        .ok_or("label entity")?;
+    let icon = overridden
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some("Icon"))
+        .map(|entity| entity.id)
+        .ok_or("icon entity")?;
+    let mut text = overridden.entities[&label]
+        .authored
+        .text
+        .clone()
+        .ok_or("label text")?;
+    "Styled".clone_into(&mut text.content);
+    text.size = 14.0;
+    let mut overrides = vec![
+        nuif_core::Override {
+            path: vec![icon],
+            value: nuif_core::OverrideValue::Visible(false),
+        },
+        nuif_core::Override {
+            path: vec![label],
+            value: nuif_core::OverrideValue::Text(text),
+        },
+    ];
+    nuif_core::sort_overrides(&mut overrides);
+    if let Some(state) = overridden
+        .entities
+        .get_mut(&untouched)
+        .and_then(|entity| entity.authored.instance.as_mut())
+    {
+        state.overrides = overrides;
+    }
+    let changed = overridden
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, nuif_core::EntityKind::Instance { .. })
+                && entity.authored.position.y.to_bits() == 0.0_f64.to_bits()
+        })
+        .map(|entity| entity.id)
+        .ok_or("changed instance")?;
+    if let Some(state) = overridden
+        .entities
+        .get_mut(&changed)
+        .and_then(|entity| entity.authored.instance.as_mut())
+    {
+        state.overrides.clear();
+    }
+    let override_plan = plan_nodes_with(
+        &overridden,
+        &node_snapshot(&finished),
+        &final_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = override_plan.steps.clone();
+    steps.extend(get_all(&final_ids));
+    let applied = host.run("components-overrides.json", &steps, Some(&file), &file)?;
+    let overridden_snapshot = node_snapshot(&applied[override_plan.steps.len()..]);
+    let supplement = saved()?;
+    let override_import = import_nodes_with(
+        &overridden_snapshot,
+        &final_import.correspondence,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let override_noop = plan_nodes_with(
+        &overridden,
+        &overridden_snapshot,
+        &override_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let overrides_ok = override_import.document == overridden
+        && override_noop.steps.is_empty()
+        && mismatched(&override_import.report) == 0;
+
     Ok(json!({
+        "override_steps": override_plan.steps.len(),
+        "overrides_ok": overrides_ok,
         "bindings": bindings,
         "import_ok": import_ok,
         "identity_steps": identity.steps.len(),
@@ -808,7 +897,7 @@ fn components(host: &Host) -> Result<Value, String> {
         "edit_steps": edit.steps.len(),
         "edit_ok": edit_ok,
         "noop_steps": noop.steps.len(),
-        "passed": import_ok && identity_ok && edit_ok,
+        "passed": import_ok && identity_ok && edit_ok && overrides_ok,
     }))
 }
 
