@@ -2,6 +2,42 @@
   "schema_version": 1,
   "targets": [
     {
+      "id": "css-tokens",
+      "surface": "CSS custom properties declared in named top-level mode scopes",
+      "status": "integrated",
+      "research": "css-custom-properties",
+      "directions": ["import", "synchronize"],
+      "profiles": [
+        {
+          "name": "nuif-css-tokens-0",
+          "directions": ["import", "synchronize"],
+          "crate": "crates/nuif-css-tokens",
+          "profile": "adapters/css-tokens/PROFILE.md",
+          "gate": "gate-css-tokens"
+        }
+      ],
+      "next_profile": "declared @layer and @theme wrappers, rem with a declared root size, and insertion of new mode declarations",
+      "boundary": "Only exact top-level selectors mapped to modes; hex, integer rgb()/rgba(), px, plain numbers and fallback-free var() aliases. Other values, cascade contexts and at-rules are retained byte-exact and reported unsupported."
+    },
+    {
+      "id": "figcraft",
+      "surface": "FigCraft variable.list snapshots and figcraft-cli run command plans",
+      "status": "integrated",
+      "research": "figcraft-interchange-and-adoption",
+      "directions": ["import", "export"],
+      "profiles": [
+        {
+          "name": "nuif-figcraft-variables-0",
+          "directions": ["import", "export"],
+          "crate": "crates/nuif-figcraft",
+          "profile": "adapters/figcraft/VARIABLES-PROFILE.md",
+          "gate": "gate-figcraft"
+        }
+      ],
+      "next_profile": "nuif:experiment:figcraft-node-snapshot-adapter after the visual-property, text and component RFCs",
+      "boundary": "Variables only: colour, number, string and boolean values and aliases over ordered modes. Colour calculations, descriptions, scopes beyond the dimension classification, library and extended collections, and every layer property are outside the profile. Native evidence is one local figcraft-cli 0.18.1 trial."
+    },
+    {
       "id": "html-css",
       "surface": "DOM and CSS source",
       "status": "integrated",

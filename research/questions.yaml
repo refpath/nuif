@@ -163,3 +163,9 @@ questions:
     question: When exact source bytes are absent, which crop, trace, substitution or generated-resource transformations are allowed and how must each report non-original provenance?
     status: experiment-required
     evidence: [nuif:research:resource-packaging-and-source-capture-synthesis, nuif:research:model-agnostic-screenshot-reconstruction-and-training]
+  - id: nuif:question:figcraft-host-fit
+    topic: adapters
+    question: Can FigCraft components, variables with modes and paint travel through neutral NUIF profiles, or only through FigCraft-namespaced extensions that approach the pervasive vendor-exception stop condition?
+    status: experiment-required
+    evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:dtcg, nuif:research:penpot, nuif:research:figma]
+    note: Profile 0 maps about a dozen of roughly 70 compared FigCraft concepts exactly. The variables round trip is the first falsifier because it isolates identity, modes and aliases from paint, text and component semantics. Proposed RFC 0015 now carries FigCraft variables neutrally except colour calculations, descriptions and non-dimensional scopes; one local native trial passed. Components, paint and text remain untested against this question.

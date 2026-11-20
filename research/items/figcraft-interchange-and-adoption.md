@@ -1,0 +1,210 @@
+---
+id: nuif:research:figcraft-interchange-and-adoption
+kind: repository
+status: reviewed
+title: FigCraft document model, automation surfaces and NUIF adoption path
+source:
+  url: https://github.com/storytold/figcraft/tree/d4d4b5760a8d2b2b78b20f8cae0fe11ad74e9fe0
+  authors: [FigCraft contributors]
+  published_at: "FigCraft 0.18.1 workspace at main commit d4d4b5760a8d2b2b78b20f8cae0fe11ad74e9fe0 (2026-11-19); craft-libs at ea9407b3500488bd8af71eb0f1b950306315bf7e"
+  license: MIT OR Apache-2.0
+retrieved_at: 2026-11-20
+tags: [figcraft, craft-libs, adapter, host-integration, identity, fidelity, variables, components, cli, mcp, adoption]
+confidence: 0.85
+claims: [nuif:claim:sync-not-regenerate, nuif:claim:opaque-preservation, nuif:claim:semantic-automation]
+relations:
+  - type: compares_to
+    target: nuif:research:figma-plugin-and-rest-api-as-automation-surface
+    note: FigCraft's model is Figma-shaped, but its automation is a local command registry exposed through CLI, control channel and MCP rather than an iframe plugin sandbox.
+  - type: related_to
+    target: nuif:research:penpot
+    note: FigCraft's Penpot importer retains foreign ids and bounded source JSON in layer pluginData, the closest existing precedent for NUIF correspondence on FigCraft layers.
+  - type: related_to
+    target: nuif:research:dtcg
+    note: FigCraft maintainers rejected a second token system and invited a DTCG import/export adapter over FigCraft variables.
+  - type: related_to
+    target: nuif:research:figma
+    note: FigCraft and Figma share variant-as-component modelling, which conflicts with the NUIF draft definition of variants as parameter configurations.
+links:
+  spec: [spec/01-model.md, spec/03-components-and-composition.md, spec/05-geometry-paint-text.md, spec/06-operations-and-patches.md, spec/07-extensions-and-dialects.md, spec/08-serialization.md, spec/09-provenance-and-fidelity.md]
+  adr: []
+  rfc: [rfcs/0009-profile-zero-resource-budgets.md, rfcs/0014-schema-evolution-and-minimum-version.md, rfcs/0015-typed-token-collections-and-modes.md]
+  code: [crates/nuif-core/src/lib.rs, crates/nuif-codec/src/lib.rs, crates/nuif-package/src/lib.rs, crates/nuif-protocol/src/lib.rs, crates/nuif-adapter/src/lib.rs, crates/nuif-figma/src/lib.rs, crates/nuif-dtcg/src/lib.rs, docs/HOST-INTEGRATION.md, adapters/STATUS.md, adapters/dtcg/PROFILE.md, crates/nuif-css-tokens/src/lib.rs, crates/nuif-figcraft/src/lib.rs, adapters/figcraft/VARIABLES-PROFILE.md]
+  experiments: [nuif:experiment:figcraft-variables-token-roundtrip, nuif:experiment:figcraft-node-snapshot-adapter]
+---
+
+# Summary
+
+FigCraft is a native Rust interface-design application (version 0.18.1, self-described
+early alpha, MIT OR Apache-2.0). It has one Figma-shaped persistent document model,
+a `.figcraft` ZIP archive containing serde JSON, and a single command registry
+shared by menus, `figcraft-cli`, a JSON control channel, an MCP server and WASM
+plugins. No FigCraft or craft-libs source mentions NUIF, and no NUIF source mentions
+FigCraft at the reviewed revisions.
+
+Repository interpretation: FigCraft and NUIF are complementary. FigCraft covers a
+broad authored feature set but re-mints layer identity on most imports, drops
+unknown serialized fields and reports import loss as untyped strings. NUIF profile 0
+implements stable identity, byte-exact opaque preservation, typed fidelity and
+`HostAdapterReport`, but its typed model covers about a dozen of roughly 70 compared
+FigCraft concepts and its resource limits are far below observed FigCraft file sizes.
+A FigCraft integration is therefore an adapter over FigCraft's own model, not a
+replacement document model.
+
+## Evidence
+
+Source statements at FigCraft `d4d4b57` and craft-libs `ea9407b3`:
+
+- Model: one `Node` struct with about 45 property fields across 16 node kinds
+  (`crates/doc/src/node.rs` lines 451–574). Typed component properties (boolean,
+  text, instance swap, variant, slot) and materialized instance children with 22
+  override groups (`crates/engine/src/assets/components.rs` lines 66–95). Variables
+  are typed, grouped in collections with ordered modes, aliases, `ColorAlpha` and
+  `ColorMix` values, scopes and per-platform code syntax (`crates/doc/src/styles.rs`
+  lines 80–288). Vector networks carry regions and per-vertex radii
+  (`crates/doc/src/vector.rs` lines 38–193).
+- Identity: node ids are document-scoped `u64` counters, or `client << 32 | counter`
+  in live sessions; the document has no document id; duplicate, paste, instantiation
+  and `.fig`, REST and Sketch imports mint new ids (`crates/doc/src/lib.rs` lines
+  59–164). The Penpot importer retains `penpot.id`, bounded source JSON up to 16 KiB
+  per key and fingerprints in `pluginData` (`crates/format/src/penpot.rs` lines
+  660–723).
+- Resolved state: auto layout writes computed child `transform`, `width` and
+  `height` into authored fields (`crates/layout/src/lib.rs` lines 114–150).
+- Serialization: `.figcraft` stores `document.json` with defaults omitted, images by
+  SHA-256, an optional thumbnail and version snapshots; one document `version: 1`;
+  newer versions are refused; older files rely on serde defaults, aliases and a
+  `repair()` pass; the serde model has no catch-all, so unknown keys are ignored
+  (craft-libs `crates/figcraft-format/src/lib.rs`; FigCraft `crates/doc/src/node.rs`).
+  Decompression is bounded at packed size × 16, clamped to 512 MiB–4 GiB, with
+  20,000 images and a 6 GiB unpacked archive limit (craft-libs
+  `crates/figcraft-format/src/lib.rs` lines 729–767). A test records a 900,000-layer
+  file of 1.48 GB JSON and 244 MB packed (`crates/format/src/large_tests.rs` lines
+  216–230). Fonts are identified by family and style names; no font binaries are
+  stored (`docs/penpot.md` lines 48–53).
+- Import loss: REST import emits at most 200 deduplicated warning strings without
+  entity or property pointers (`crates/format/src/rest.rs` lines 72–75).
+- Automation: `command.batch` is atomic, is one undo step and resolves `{"$ref"}`
+  and `{"$step"}` ids created earlier in the batch
+  (`crates/engine/src/session/undo.rs` lines 196–258). `node.create` accepts no
+  caller-supplied id (`crates/engine/src/cmd/create.rs` lines 60–65). Undo is `Arc`
+  snapshots, not operation inverses (`docs/architecture.md`). Control-channel events
+  cover comments only and the loopback channel has no token (`docs/control-protocol.md`;
+  open pull request 1473 adds one). Revision preconditions and document events exist
+  only in unmerged external pull request 1995.
+- Formats are free functions in `figcraft-format` dispatched by extension in
+  `load_any` (`crates/engine/src/cmd/file/load.rs` lines 99–157); there is no
+  format trait or registry.
+- Plugins run under wasmi with no WASI, file or network access, only `figcraft`
+  module imports, at most 100,000 host calls per run and one saved file of at most
+  16 MB (`docs/plugins.md`). wasm-bindgen glue such as `nuif-wasm` is therefore
+  refused at instantiation.
+- Collaboration: a central server orders per-property last-writer-wins changes over
+  stable ids; `collab.diff` returns create/set/delete changes and a documented test
+  asserts that applying `diff(a, b)` to `a` reproduces `b` (`docs/collab-protocol.md`).
+- Governance: pull request 845 was closed with a maintainer statement that a second
+  token system next to variables is more than FigCraft should carry, while a DTCG
+  import/export of variables would be welcome; issue 1687 tracks that export. A
+  craft-libs crate must serve more than one application (craft-libs `AGENTS.md`).
+  craft-libs describes `craft-figma-rest` as the neutral model for design files
+  (`crates/figma-rest/README.md` lines 3–10): a Figma-REST-shaped record model with
+  unknown-field retention, without cross-tool correspondence, typed fidelity or
+  semantic operations.
+- Release cadence: 20 tagged releases from v0.2.0 (2026-10-10) to v0.18.1
+  (2026-11-12) on the public release list.
+
+NUIF statements at local revision `af36b8c`:
+
+- Profile-0 limits are compile-time constants: 8,192 entities, tokens and assets
+  (`crates/nuif-core/src/lib.rs` lines 15–27) and 16 MiB codec input
+  (`crates/nuif-codec/src/lib.rs` line 15).
+- Spec 07 line 25 loads a newer-schema entity as `Unknown`; spec 08 line 125 makes
+  reading a newer record an error. The core decodes with `deny_unknown_fields`,
+  rejects newer schema versions and has no registered migrations.
+- The DTCG profile carries only flat boolean, string and number tokens and names a
+  token-model RFC as prerequisite (`adapters/dtcg/PROFILE.md`).
+- No persistent correspondence record exists in core, API or package code; spec 06
+  requires three-way merge and no implementation exists.
+
+Dependency observations from lockfile comparison (no build was run): both
+workspaces use edition 2024 and resolver 3 and share identical versions of serde,
+png, harfrust 0.13.3 and wasm-bindgen 0.2.129. NUIF declares `rust-version` 1.97
+against FigCraft 1.95; exact pins would downgrade FigCraft's zip 9.1.1 to 9.0.3
+through `nuif-penpot` and add a fourth skrifa version; `nuif-text` has
+`font-test-data` as a normal dependency. The set `nuif-core`, `nuif-codec`,
+`nuif-protocol`, `nuif-adapter` adds about seven crates absent from FigCraft's
+lockfile.
+
+## Mechanism
+
+Concept mapping at the reviewed revisions, by repository interpretation:
+
+| Concept | Mapping |
+|---|---|
+| Child order, names, padding, single gap, start/center/end cross alignment, fixed size, rectangle, full ellipse, one solid sRGB fill, SHA-256 image bytes, fixed and `fr` grid tracks | Exact in restricted form |
+| Instance to main component reference | Exact link only; NUIF has no parameters, overrides or materialization |
+| Variables, collections, modes, aliases, styles | Absent from NUIF typed model; flat tokens only |
+| Strokes, multiple fills, gradients, effects, blend modes, rotation, radius, opacity, visibility, clipping, masks, vector networks, booleans | Absent from NUIF typed model |
+| Multi-run text, soft wrap, name-based fonts | Absent; NUIF text is single-run bound to exact font bytes |
+| Wrap, space-between, baseline alignment, min/max, absolute children, constraints | Absent or approximated in NUIF layout |
+| Variant sets | Conflict: FigCraft uses sibling components; NUIF draft uses parameter configurations |
+| Layout results | Conflict: FigCraft writes resolved values into authored fields |
+| Stable identity, document id, unknown-field retention, typed fidelity | Present in NUIF; absent or partial in FigCraft |
+
+Integration surfaces, in order of first use:
+
+1. NUIF-owned `nuif-figcraft` host adapter on `figcraft-cli` and MCP: snapshot from
+   `variable.list`, `inspect_document` and `node.get`; atomic `command.batch` or
+   `figcraft-cli run` write plans; NUIF ids in `pluginData["nuif.id"]` plus a
+   NUIF-side correspondence record. Requires no FigCraft change.
+2. Reverse direction by state diff (`collab.diff` or snapshot comparison) rather
+   than translation of UI-level commands.
+3. In-process `figcraft-format::nuif` module embedding `nuif-core`, `nuif-codec`,
+   `nuif-protocol` and `nuif-adapter`, once NUIF profiles cover most of a real file.
+4. Collaboration-protocol bridge for live synchronization.
+
+## NUIF relevance
+
+Borrowable: FigCraft's atomic batches map one NUIF transaction to one undo step;
+`pluginData` is an accepted place for bounded foreign identity; variable
+`codeSyntax.WEB` values can act as correspondence keys to CSS custom properties.
+
+Required NUIF work before a first FigCraft profile: a format-evolution decision
+resolving spec 07 and spec 08; a token-model RFC with colour and dimension types,
+collections, ordered modes and aliases; a retentive CSS custom-property token
+profile; then visual-property, text, layout and component RFCs argued against
+Penpot, HTML/CSS and Figma together so FigCraft semantics do not enter the core by
+popularity. Whole-file interchange additionally needs a measured larger resource
+profile; synchronization needs persistent correspondence, diff-to-patch and
+three-way merge.
+
+Implementation status at 2026-11-20:
+proposed RFC 0014 resolves the spec 07 and spec 08 conflict with a
+minimum-envelope-version rule; proposed RFC 0015 adds typed token collections,
+ordered modes, aliases and mode selection; `nuif-css-tokens-0` and
+`nuif-figcraft-variables-0` implement the CSS and FigCraft sides. Workspace
+tests cover the round trip through a simulated host, and one local native
+trial with `figcraft-cli 0.18.1` applied the plan, re-read `variable.list` and
+reproduced the canonical hash, an empty no-op plan and a single CSS span edit
+for a host edit. Node, component, paint and text interchange remain open.
+
+Carrying every FigCraft-only property as an opaque `preserved_unrenderable`
+extension would give FigCraft lossless self-round-trips with current code but no
+value to other consumers, and approaches the stop condition "semantic model
+requires pervasive vendor-specific exceptions" in `docs/roadmap.md`. It is
+acceptable only as a bridge retired by neutral RFCs.
+
+An adapter maintained by NUIF does not meet the vendor-adoption evidence bar in
+`docs/STANDARDS-ROADMAP.md`, which requires a maintainer outside the reference-core
+implementation.
+
+## Open questions
+
+- Does `pluginData` survive duplicate, paste, branch merge and `.figcraft` export
+  in FigCraft 0.18.1?
+- What fraction of large real FigCraft files is image bytes rather than layers?
+- Can components, variables and paint travel through neutral NUIF profiles, or only
+  through FigCraft-namespaced extensions? Tracked as
+  `nuif:question:figcraft-host-fit`.
+- Which FigCraft surface provides a stable snapshot of saved `Document` state rather
+  than the presentation format returned by `node.get`?

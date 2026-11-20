@@ -4658,7 +4658,9 @@ fn adapter_audit() -> Result<(), String> {
     let expected = BTreeSet::from([
         "affinity",
         "canva",
+        "css-tokens",
         "dtcg",
+        "figcraft",
         "figma",
         "flutter",
         "html-css",

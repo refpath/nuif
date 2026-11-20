@@ -372,3 +372,23 @@ production threshold.
 
 ## Early falsifiers
 Stop/rethink if: semantic model requires pervasive vendor-specific exceptions; opaque extensions cannot survive common operations; source synchronization routinely requires whole-file regeneration; independent implementation cannot reproduce normative layout/visual behavior from the spec; deterministic packages do not reproduce across writers; reconstruction optimizes pixels by discarding semantics; or tuning cannot beat the untuned tool-assisted baseline fairly.
+
+## Phase 13 — FigCraft host adoption (active; variables profile locally executable)
+
+Proposed RFC 0014 resolves the spec 07 and spec 08 schema-version conflict:
+entity records with a newer version load as `Unknown`, other newer records are
+refused, and a document's envelope version equals the lowest version its
+content requires, so version-1 fixtures keep their bytes. Proposed RFC 0015
+adds typed token collections with ordered modes, aliases and entity mode
+selection as envelope version 2, with exact-inverse operations. The
+`nuif-css-tokens-0` profile imports CSS custom properties from declared
+top-level mode scopes and writes value edits back as single-span patches; the
+`nuif-figcraft-variables-0` profile maps FigCraft `variable.list` snapshots to
+those collections and plans `figcraft-cli run` steps that are verified by
+re-import of a simulated host state. `cargo xtask gate-css-tokens` and
+`cargo xtask gate-figcraft` run the local tests; with `NUIF_FIGCRAFT_CLI` set,
+`gate-figcraft` also runs a native trial. One local trial with
+`figcraft-cli 0.18.1` reproduced the canonical hash, an empty no-op plan and a
+single CSS span edit for a host edit. CI execution against a pinned FigCraft
+release, real permission-cleared token sheets, and node, component, paint and
+text interchange (`nuif:experiment:figcraft-node-snapshot-adapter`) remain open.

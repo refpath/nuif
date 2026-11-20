@@ -1164,3 +1164,46 @@ experiments:
       - ablate synthetic NUIF source-backed licensed public and consented contributor data
       - record seeds code hardware hyperparameters base model processor schema renderer evaluator and artifact hashes
       - evaluate initial transactions and corrective transactions as separate tasks before testing a combined adapter
+  - id: nuif:experiment:figcraft-variables-token-roundtrip
+    status: active
+    evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:css-custom-properties, nuif:research:dtcg]
+    implementation: [rfcs/0014-schema-evolution-and-minimum-version.md, rfcs/0015-typed-token-collections-and-modes.md, crates/nuif-core/src/tokens.rs, crates/nuif-protocol/tests/token_collections.rs, crates/nuif-css-tokens/src/lib.rs, crates/nuif-figcraft/src/lib.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, adapters/css-tokens/PROFILE.md, adapters/figcraft/VARIABLES-PROFILE.md, adapters/figcraft/fixtures/variables-list.json, xtask/src/main.rs]
+    oracle: canonical-hash-roundtrip-and-byte-exact-source-patch
+    continuation:
+      class: external-runtime
+      blocked_by:
+        - the native-host trial has one local figcraft-cli 0.18.1 run on macOS and is not part of CI or a pinned release matrix
+        - real token sheets need declared @layer and @theme wrappers, cascade contexts shared by two selectors, rem and oklch values that nuif-css-tokens-0 reports unsupported
+      next_action: Run figcraft-variables-trial against a pinned figcraft-cli release artifact in CI and record the unsupported-entry counts produced by a real permission-cleared token sheet.
+    acceptance:
+      - every token and mode in a checked-in CSS custom-property fixture round-trips CSS to NUIF to a FigCraft variables snapshot to NUIF with canonical-hash equality
+      - an unchanged synchronization emits an empty FigCraft command plan and byte-identical CSS
+      - one FigCraft variable edit produces exactly one CSS span edit and a stale span is refused
+      - ambiguous aliases, unsupported value calculations and unmapped scopes produce property-level fidelity entries
+      - one native trial records the figcraft-cli version, command plan and retained snapshot without private design content
+    tests:
+      - map collections ordered modes aliases colour alpha number and string variables with stable NUIF ids stored in a correspondence record
+      - generate a figcraft-cli run plan and require re-import of the planned state to equal the input or fail with a plan mismatch
+      - reject limit-plus-one variable counts alias cycles and mode-count mismatches before any host mutation
+  - id: nuif:experiment:figcraft-node-snapshot-adapter
+    status: planned
+    evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:figma-plugin-and-rest-api-as-automation-surface, nuif:research:penpot]
+    implementation: [crates/nuif-figma/src/lib.rs, crates/nuif-adapter/src/lib.rs, docs/HOST-INTEGRATION.md]
+    oracle: normalized-snapshot-roundtrip-and-native-host-trial
+    continuation:
+      class: profile-design
+      blocked_by:
+        - the core model has no opacity visibility transform corner radius stroke gradient effect or multi-run text
+        - components have no parameters overrides or materialization and variant modelling conflicts with FigCraft component sets
+        - text binds only exact font bytes while FigCraft identifies fonts by family and style names
+        - pluginData survival across duplicate paste branch merge and export is unverified
+      next_action: Verify pluginData survival across duplicate, paste, branch merge and export with figcraft-cli 0.18.1 on a synthetic fixture and record the result.
+    acceptance:
+      - frames auto layout rectangles text and library instances in one synthetic screen map with a fidelity entry for every mapped or excluded property
+      - an unchanged re-import yields zero FigCraft steps and one property change yields only that edit at the same FigCraft node id
+      - duplicate nuif.id values from copy and paste are repaired and reported
+      - designer-authored overrides survive a refresh and are reported as preserved
+    tests:
+      - normalize inspect_document and node.get output into a bounded snapshot DTO with deterministic identity repair
+      - lower one NUIF transaction to one atomic command.batch and verify one undo step
+      - exercise limit-plus-one nodes nesting and pluginData sizes before mutation

@@ -4,8 +4,8 @@ The adapter program separates an ecosystem's public interchange or source
 surface from the subset for which NUIF can provide executable round-trip laws.
 Research coverage does not imply an implemented conformance profile.
 
-The inventory contains twelve targets and eleven executable profiles across
-seven target families. The remaining targets have no executable direction in
+The inventory contains fourteen targets and thirteen executable profiles across
+nine target families. The remaining targets have no executable direction in
 `adapters/index.json`.
 
 This table is explanatory. `adapters/index.json` is the machine-audited target
@@ -17,6 +17,8 @@ gate references and writes `target/adapter-coverage-report.json`.
 | HTML/CSS | DOM and CSS source | `nuif-html-css-0`, `nuif-html-css-v0`, `nuif-web-accessibility-0` and `nuif-web-behavior-0` | Extend only with separately tested CSS/layout/focus/control-state features | Arbitrary cascade, authored scripts and unmarked DOM are not imported; behavior lowering is one-way and finite |
 | SVG | SVG 2 XML | `nuif-svg-0` | Add paths or transforms only under separately declared geometry laws | Paths, transforms, CSS cascade, paint servers, effects, animation, scripts and external resources are excluded |
 | DTCG tokens | Design Tokens Format Module 2025.10 JSON | `nuif-dtcg-scalar-0` | Expand only after a token-model RFC and separate profile | Core tokens lack declared type, groups, aliases, descriptions, deprecation and token-local extensions |
+| CSS custom-property tokens | CSS custom properties in declared top-level mode scopes | `nuif-css-tokens-0` | Declared `@layer`/`@theme` wrappers, `rem` with a declared root size, insertion of new mode declarations | Only exact mapped selectors and a small typed value grammar; other values, cascade contexts and at-rules are retained and reported unsupported |
+| FigCraft variables | `variable.list` snapshots and `figcraft-cli run` plans | `nuif-figcraft-variables-0` | Node snapshot adapter after visual-property, text and component RFCs | Variables only; colour calculations, descriptions, library and extended collections and all layer properties are excluded; native evidence is one local `figcraft-cli 0.18.1` trial |
 | React | JSX source and React DOM properties | `nuif-react-jsx-0` | TSX or CSS-class support only under a separate grammar/runtime matrix | Components, hooks, spreads, control flow and runtime expressions require execution |
 | Svelte | `.svelte` source and compiler AST | `nuif-svelte-static-0` | Component CSS only after selector/cascade/scope-hash rules | Runes, scripts, blocks, directives, preprocessors, component CSS and dynamic components require execution or another profile |
 | Penpot | `.penpot` v3 ZIP and JSON package | `nuif-penpot-v3-0` | Add compact pages only after the opt-in representation stabilizes | Components, libraries, interactions, media, paths, layout and compact pages are excluded |

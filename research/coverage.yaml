@@ -86,7 +86,7 @@ areas:
     artifacts: [spec/00-conformance.md, conformance/PLAN.md, conformance/fixtures/v0-responsive-card/README.md, conformance/HARNESS.md, crates/nuif-testing/src/bin/text-pinning.rs, crates/nuif-testing/src/bin/html-sync-v0.rs, conformance/src/bin/collaboration-registers.rs, implementations/python/nuif_profile0.py]
   adapters:
     status: ongoing
-    evidence: [nuif:research:figma, nuif:research:openfig-fig-kiwi, nuif:research:penpot, nuif:research:svg, nuif:research:tree-sitter, nuif:research:chromium-source-backed-ui-capture, nuif:research:accessibility-semantics, nuif:research:web-behavior-host-lowering]
+    evidence: [nuif:research:figma, nuif:research:openfig-fig-kiwi, nuif:research:penpot, nuif:research:figcraft-interchange-and-adoption, nuif:research:svg, nuif:research:tree-sitter, nuif:research:chromium-source-backed-ui-capture, nuif:research:accessibility-semantics, nuif:research:web-behavior-host-lowering]
     artifacts: [adapters/README.md, adapters/html-css/PROFILE.md, adapters/html-css/V0-PROFILE.md, adapters/html-css/ACCESSIBILITY-PROFILE.md, adapters/html-css/BEHAVIOR-PROFILE.md, crates/nuif-html]
   semantics_accessibility_behavior:
     status: experiment-required
