@@ -1,0 +1,186 @@
+//! Value syntax of `nuif-css-tokens-0` and its canonical CSS text.
+
+use nuif_core::{Document, PropertyValue, TokenType, srgb_color_components, srgb_color_value};
+
+/// A parsed custom-property value inside the profile.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CssValue {
+    Literal(PropertyValue, TokenType),
+    /// `var(--name)` without a fallback; holds `name`.
+    Alias(String),
+}
+
+/// Parses `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, integer-channel `rgb()` and
+/// `rgba()`, `<number>px`, plain decimal numbers and `var(--name)`.
+/// Returns `None` for every other value.
+#[must_use]
+pub fn parse_css_value(raw: &str) -> Option<CssValue> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix('#') {
+        return parse_hex(hex).map(|value| CssValue::Literal(value, TokenType::Color));
+    }
+    if let Some(inner) = raw
+        .strip_prefix("rgba(")
+        .or_else(|| raw.strip_prefix("rgb("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_rgb(inner).map(|value| CssValue::Literal(value, TokenType::Color));
+    }
+    if let Some(inner) = raw
+        .strip_prefix("var(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let name = inner.trim().strip_prefix("--")?;
+        let valid = !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+        return valid.then(|| CssValue::Alias(name.to_owned()));
+    }
+    if let Some(number) = raw.strip_suffix("px") {
+        return parse_decimal(number)
+            .map(|value| CssValue::Literal(PropertyValue::Real(value), TokenType::Dimension));
+    }
+    parse_decimal(raw).map(|value| CssValue::Literal(PropertyValue::Real(value), TokenType::Number))
+}
+
+fn parse_decimal(text: &str) -> Option<f64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let valid = !(whole.is_empty() && fraction.is_empty())
+        && whole.bytes().all(|byte| byte.is_ascii_digit())
+        && fraction.bytes().all(|byte| byte.is_ascii_digit())
+        && !(digits.contains('.') && fraction.is_empty());
+    if !valid {
+        return None;
+    }
+    text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+fn byte_component(value: u8) -> f64 {
+    f64::from(value) / 255.0
+}
+
+fn parse_hex(hex: &str) -> Option<PropertyValue> {
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let nibble = |index: usize| u8::from_str_radix(&hex[index..=index], 16).ok();
+    let pair = |index: usize| u8::from_str_radix(&hex[index..index + 2], 16).ok();
+    let [r, g, b, a] = match hex.len() {
+        3 | 4 => {
+            let mut channels = [255_u8; 4];
+            for (index, channel) in channels.iter_mut().enumerate().take(hex.len()) {
+                *channel = nibble(index)? * 17;
+            }
+            channels
+        }
+        6 | 8 => {
+            let mut channels = [255_u8; 4];
+            for (index, channel) in channels.iter_mut().enumerate().take(hex.len() / 2) {
+                *channel = pair(index * 2)?;
+            }
+            channels
+        }
+        _ => return None,
+    };
+    Some(srgb_color_value(
+        byte_component(r),
+        byte_component(g),
+        byte_component(b),
+        byte_component(a),
+    ))
+}
+
+fn parse_channel(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u8>().ok().map(byte_component)
+}
+
+fn parse_alpha(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let value = match text.strip_suffix('%') {
+        Some(percent) => parse_decimal(percent)? / 100.0,
+        None => parse_decimal(text)?,
+    };
+    (0.0..=1.0).contains(&value).then_some(value)
+}
+
+fn parse_rgb(inner: &str) -> Option<PropertyValue> {
+    let (channels, alpha): (Vec<&str>, Option<&str>) = if inner.contains(',') {
+        let parts: Vec<&str> = inner.split(',').collect();
+        match parts.as_slice() {
+            [r, g, b] => (vec![*r, *g, *b], None),
+            [r, g, b, a] => (vec![*r, *g, *b], Some(*a)),
+            _ => return None,
+        }
+    } else {
+        let (left, alpha) = inner
+            .split_once('/')
+            .map_or((inner, None), |(left, alpha)| (left, Some(alpha)));
+        (left.split_whitespace().collect(), alpha)
+    };
+    let [r, g, b] = channels.as_slice() else {
+        return None;
+    };
+    let alpha = match alpha {
+        Some(alpha) => parse_alpha(alpha)?,
+        None => 1.0,
+    };
+    Some(srgb_color_value(
+        parse_channel(r)?,
+        parse_channel(g)?,
+        parse_channel(b)?,
+        alpha,
+    ))
+}
+
+fn exact_byte(component: f64) -> Option<u8> {
+    let scaled = (component * 255.0).round();
+    if !(0.0..=255.0).contains(&scaled) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the value is a rounded integer checked to lie in 0..=255"
+    )]
+    let byte = scaled as u8;
+    (byte_component(byte).to_bits() == component.to_bits()).then_some(byte)
+}
+
+/// Canonical CSS text for a token value, or `None` when the value has no exact
+/// representation in the profile.
+#[must_use]
+pub fn css_value_text(
+    document: &Document,
+    token_type: TokenType,
+    value: &PropertyValue,
+) -> Option<String> {
+    match value {
+        PropertyValue::Token(target) => document
+            .tokens
+            .get(target)
+            .map(|token| format!("var(--{})", token.name)),
+        PropertyValue::Real(number) if number.is_finite() => match token_type {
+            TokenType::Dimension => Some(format!("{number}px")),
+            TokenType::Number => Some(format!("{number}")),
+            _ => None,
+        },
+        PropertyValue::Object(_) if token_type == TokenType::Color => {
+            let [r, g, b, a] = srgb_color_components(value)?;
+            let (r, g, b) = (exact_byte(r)?, exact_byte(g)?, exact_byte(b)?);
+            if a.to_bits() == 1.0_f64.to_bits() {
+                Some(format!("#{r:02x}{g:02x}{b:02x}"))
+            } else if let Some(alpha) = exact_byte(a) {
+                Some(format!("#{r:02x}{g:02x}{b:02x}{alpha:02x}"))
+            } else {
+                Some(format!("rgb({r} {g} {b} / {a})"))
+            }
+        }
+        _ => None,
+    }
+}

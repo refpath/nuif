@@ -245,6 +245,8 @@ fn run() -> Result<(), String> {
         Some("gate-react") => gate_react(),
         Some("gate-svelte") => gate_svelte(),
         Some("gate-figma") => gate_figma(),
+        Some("gate-figcraft") => gate_figcraft(),
+        Some("gate-css-tokens") => gate_css_tokens(),
         Some("gate-canva") => gate_canva(),
         Some("gate-behavior") => gate_behavior(),
         Some("gate-behavior-package") => gate_behavior_package(),
@@ -316,7 +318,7 @@ fn run() -> Result<(), String> {
         Some("manifest") => standalone_manifest(),
         Some("all") => all(),
         _ => Err(
-            "usage: cargo xtask <research|workflow-audit|adapter-audit|dependency-audit|diagnostic-audit|docs-check|docs-build|docs-paper|docs-serve|docs-setup|verify|trial [seed iterations snapshot-interval report-path]|gate-b|gate-c|gate-d|gate-d-text|gate-d-render|gate-f|gate-f-v0|source-workflow|gate-svg|gate-dtcg|gate-penpot|gate-react|gate-svelte|gate-figma|gate-canva|gate-behavior|gate-behavior-package|gate-web-behavior|gate-web-hosts|gate-wasm|gate-mcp|gate-ffi|gate-g|gate-h|gate-i-package|gate-i-image|gate-i-font|gate-i-font-metadata|gate-i-font-shaping|gate-i-font-metrics|gate-i-font-global-metrics|gate-i-font-security|gate-i-font-package|gate-i-font-corpus|gate-i-font-gvar-generated|gate-i-font-runtime|gate-i-font-surfaces|gate-i-resource-host-matrix <source-revision> <artifact-root>|gate-j-live|gate-accessibility|capture-baselines|reconstruction-provider-manifest|reconstruction-corpus-audit|reconstruction-evaluation|confidence-calibration|browser-install|wasm-install|wasm-package|mcp-package|cli-package|ffi-header [--check]|ffi-package|conformance-kit|hostile-inputs|reduction-profile|editor-hostile-inputs|fuzz-smoke|codec-benchmark|performance|editor-trial|editor-gui-trial|editor-install-trial|editor-package|editor-launch|editor-install|editor-doctor|editor-rollback|editor-uninstall|editor-update|release-check <tag>|manifest|all>"
+            "usage: cargo xtask <research|workflow-audit|adapter-audit|dependency-audit|diagnostic-audit|docs-check|docs-build|docs-paper|docs-serve|docs-setup|verify|trial [seed iterations snapshot-interval report-path]|gate-b|gate-c|gate-d|gate-d-text|gate-d-render|gate-f|gate-f-v0|source-workflow|gate-svg|gate-dtcg|gate-penpot|gate-react|gate-svelte|gate-figma|gate-figcraft|gate-css-tokens|gate-canva|gate-behavior|gate-behavior-package|gate-web-behavior|gate-web-hosts|gate-wasm|gate-mcp|gate-ffi|gate-g|gate-h|gate-i-package|gate-i-image|gate-i-font|gate-i-font-metadata|gate-i-font-shaping|gate-i-font-metrics|gate-i-font-global-metrics|gate-i-font-security|gate-i-font-package|gate-i-font-corpus|gate-i-font-gvar-generated|gate-i-font-runtime|gate-i-font-surfaces|gate-i-resource-host-matrix <source-revision> <artifact-root>|gate-j-live|gate-accessibility|capture-baselines|reconstruction-provider-manifest|reconstruction-corpus-audit|reconstruction-evaluation|confidence-calibration|browser-install|wasm-install|wasm-package|mcp-package|cli-package|ffi-header [--check]|ffi-package|conformance-kit|hostile-inputs|reduction-profile|editor-hostile-inputs|fuzz-smoke|codec-benchmark|performance|editor-trial|editor-gui-trial|editor-install-trial|editor-package|editor-launch|editor-install|editor-doctor|editor-rollback|editor-uninstall|editor-update|release-check <tag>|manifest|all>"
                 .to_owned(),
         ),
     }
@@ -3414,6 +3416,34 @@ fn gate_svelte() -> Result<(), String> {
             "target/svelte-sync-cli-output.svelte",
         ],
     )
+}
+
+fn gate_css_tokens() -> Result<(), String> {
+    cargo(&["test", "--locked", "-p", "nuif-css-tokens"])
+}
+
+/// Runs the pure `nuif-figcraft-variables-0` tests. The native-host trial
+/// runs only when `NUIF_FIGCRAFT_CLI` names a `figcraft-cli` binary; it writes
+/// its files and report under `target/figcraft-variables-trial/`.
+fn gate_figcraft() -> Result<(), String> {
+    cargo(&["test", "--locked", "-p", "nuif-figcraft"])?;
+    match env::var("NUIF_FIGCRAFT_CLI") {
+        Ok(cli) if !cli.trim().is_empty() => cargo(&[
+            "run",
+            "--locked",
+            "-p",
+            "nuif-figcraft",
+            "--bin",
+            "figcraft-variables-trial",
+            "--",
+            &cli,
+            "target/figcraft-variables-trial",
+        ]),
+        _ => {
+            eprintln!("native FigCraft trial not run: NUIF_FIGCRAFT_CLI is not set");
+            Ok(())
+        }
+    }
 }
 
 fn gate_figma() -> Result<(), String> {
