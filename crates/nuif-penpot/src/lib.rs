@@ -1592,6 +1592,8 @@ fn mapped_structure_equal(before: &Document, after: &Document) -> bool {
         || before.roots != after.roots
         || before.entities.keys().ne(after.entities.keys())
         || before.tokens != after.tokens
+        || before.token_collections != after.token_collections
+        || before.token_mode_selections != after.token_mode_selections
         || before.relations != after.relations
         || before.extension_declarations != after.extension_declarations
         || before.extensions != after.extensions

@@ -105,6 +105,14 @@ pub(crate) fn profile_issues(document: &Document) -> Vec<FidelityEntry> {
             "profile does not map relations",
         );
     }
+    if !document.token_collections.is_empty() || !document.token_mode_selections.is_empty() {
+        unsupported_document(
+            &mut issues,
+            document,
+            "/token_collections",
+            "profile does not map token collections or modes (RFC 0015)",
+        );
+    }
     if document.extension_declarations != ExtensionDeclarations::default()
         || document.extensions != Extensions::default()
     {

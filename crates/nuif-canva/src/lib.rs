@@ -267,6 +267,8 @@ pub fn export_page(
         );
     }
     if !document.tokens.is_empty()
+        || !document.token_collections.is_empty()
+        || !document.token_mode_selections.is_empty()
         || !document.relations.is_empty()
         || !document.assets.is_empty()
         || !document.extensions.0.is_empty()

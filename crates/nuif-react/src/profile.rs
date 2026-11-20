@@ -79,6 +79,8 @@ pub(crate) fn profile_issues(document: &Document) -> Vec<FidelityEntry> {
     }
     if !document.assets.is_empty()
         || !document.tokens.is_empty()
+        || !document.token_collections.is_empty()
+        || !document.token_mode_selections.is_empty()
         || !document.relations.is_empty()
         || document.extension_declarations != ExtensionDeclarations::default()
         || document.extensions != Extensions::default()

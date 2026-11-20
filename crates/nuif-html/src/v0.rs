@@ -1220,6 +1220,16 @@ fn v0_profile_issues(document: &Document) -> Vec<FidelityEntry> {
             },
         })
         .collect::<Vec<_>>();
+    if !document.token_collections.is_empty() || !document.token_mode_selections.is_empty() {
+        issues.push(FidelityEntry {
+            target: CorrespondenceTarget::Document { id: document.id },
+            pointer: "/token_collections".to_owned(),
+            status: Fidelity::Unsupported {
+                reason: "token collections and modes (RFC 0015) are outside nuif-html-css-v0"
+                    .to_owned(),
+            },
+        });
+    }
     if !document.assets.is_empty() {
         issues.push(unsupported(
             CorrespondenceTarget::Document { id: document.id },

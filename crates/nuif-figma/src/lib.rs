@@ -728,6 +728,8 @@ fn snapshot_from_document(
         .map(|entity| export_node(document, entity, true, 0, &mut report))
         .transpose()?;
     if !document.tokens.is_empty()
+        || !document.token_collections.is_empty()
+        || !document.token_mode_selections.is_empty()
         || !document.relations.is_empty()
         || !document.assets.is_empty()
         || !document.extensions.0.is_empty()

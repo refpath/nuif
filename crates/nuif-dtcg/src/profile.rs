@@ -29,6 +29,15 @@ pub(crate) fn profile_issues(document: &Document) -> Vec<FidelityEntry> {
             "entities, roots, assets, relations and document extensions are outside the scalar-token profile",
         );
     }
+    if !document.token_collections.is_empty() || !document.token_mode_selections.is_empty() {
+        issues.push(FidelityEntry {
+            target: CorrespondenceTarget::Document { id: document.id },
+            pointer: "/token_collections".to_owned(),
+            status: Fidelity::Unsupported {
+                reason: "token collections, modes and typed tokens (RFC 0015) are outside the scalar-token profile".to_owned(),
+            },
+        });
+    }
     for token in document.tokens.values() {
         if !valid_name(&token.name) {
             unsupported_token(
