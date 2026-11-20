@@ -1,6 +1,6 @@
 //! Bounded structural CSS scanner: rule blocks, comments, strings and
 //! declarations. It does not interpret selectors beyond exact matching of
-//! whitespace-normalized top-level selector text.
+//! whitespace-normalized top-level preludes.
 
 use crate::{AdapterError, MAX_BLOCK_DEPTH};
 use nuif_adapter::SourceSpan;
@@ -8,12 +8,25 @@ use std::collections::BTreeMap;
 
 pub(crate) struct Declaration {
     pub name: String,
-    pub mode: usize,
+    /// Index of the declared scope whose block contains the declaration.
+    pub scope: usize,
     pub value: SourceSpan,
+}
+
+/// A top-level block whose prelude matches a declared scope.
+pub(crate) struct Block {
+    pub scope: usize,
+    /// Offset of the closing `}`.
+    pub close: usize,
+    /// Indentation of the block's first declaration, if any.
+    pub indent: Option<String>,
+    /// Whether the block is empty or its last declaration ends with `;`.
+    pub terminated: bool,
 }
 
 pub(crate) struct Scanned {
     pub declarations: Vec<Declaration>,
+    pub blocks: Vec<Block>,
     pub rejected: Vec<(String, String)>,
 }
 
@@ -45,6 +58,12 @@ fn syntax(offset: usize, reason: &str) -> AdapterError {
     }
 }
 
+struct Frame {
+    scope: Option<usize>,
+    indent: Option<String>,
+    terminated: bool,
+}
+
 pub(crate) fn scan(
     source: &str,
     scopes: &BTreeMap<String, usize>,
@@ -52,10 +71,10 @@ pub(crate) fn scan(
     let bytes = source.as_bytes();
     let mut scanned = Scanned {
         declarations: Vec::new(),
+        blocks: Vec::new(),
         rejected: Vec::new(),
     };
-    // One frame per open block: the mode index for a declared top-level scope.
-    let mut stack: Vec<Option<usize>> = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
     let mut segment_start = 0;
     let mut parens = 0_usize;
     let mut index = 0;
@@ -82,23 +101,44 @@ pub(crate) fn scan(
                 if stack.len() >= MAX_BLOCK_DEPTH {
                     return Err(syntax(index, "block nesting exceeds the profile limit"));
                 }
-                let frame = if stack.is_empty() {
+                let scope = if stack.is_empty() {
                     scopes
                         .get(&normalize_selector(&source[segment_start..index]))
                         .copied()
                 } else {
                     None
                 };
-                stack.push(frame);
+                stack.push(Frame {
+                    scope,
+                    indent: None,
+                    terminated: true,
+                });
                 segment_start = index + 1;
             }
             b'}' if parens == 0 => {
-                declaration(source, segment_start, index, &stack, &mut scanned)?;
-                stack.pop().ok_or_else(|| syntax(index, "unbalanced `}`"))?;
+                declaration(
+                    source,
+                    segment_start,
+                    index,
+                    false,
+                    &mut stack,
+                    &mut scanned,
+                )?;
+                let frame = stack.pop().ok_or_else(|| syntax(index, "unbalanced `}`"))?;
+                if stack.is_empty()
+                    && let Some(scope) = frame.scope
+                {
+                    scanned.blocks.push(Block {
+                        scope,
+                        close: index,
+                        indent: frame.indent,
+                        terminated: frame.terminated,
+                    });
+                }
                 segment_start = index + 1;
             }
             b';' if parens == 0 => {
-                declaration(source, segment_start, index, &stack, &mut scanned)?;
+                declaration(source, segment_start, index, true, &mut stack, &mut scanned)?;
                 segment_start = index + 1;
             }
             _ => {}
@@ -128,7 +168,8 @@ fn declaration(
     source: &str,
     start: usize,
     end: usize,
-    stack: &[Option<usize>],
+    terminated: bool,
+    stack: &mut [Frame],
     scanned: &mut Scanned,
 ) -> Result<(), AdapterError> {
     let text = &source[start..end];
@@ -144,6 +185,19 @@ fn declaration(
         leading += trimmed.find("*/").map_or(trimmed.len(), |end| end + 2);
     }
     let body = &text[leading..];
+    if body.is_empty() {
+        return Ok(());
+    }
+    if let Some(frame) = stack.last_mut() {
+        frame.terminated = terminated;
+        if frame.indent.is_none() {
+            let prefix = &text[..leading];
+            let line = prefix.rsplit('\n').next().unwrap_or("");
+            if prefix.contains('\n') && line.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+                frame.indent = Some(line.to_owned());
+            }
+        }
+    }
     let Some(after_dashes) = body.strip_prefix("--") else {
         return Ok(());
     };
@@ -172,14 +226,18 @@ fn declaration(
         end: value_start + trimmed.len(),
     };
     match stack {
-        [Some(mode)] => scanned.declarations.push(Declaration {
+        [
+            Frame {
+                scope: Some(scope), ..
+            },
+        ] => scanned.declarations.push(Declaration {
             name: name.to_owned(),
-            mode: *mode,
+            scope: *scope,
             value: span,
         }),
         _ => scanned.rejected.push((
             name.to_owned(),
-            "declared outside the declared top-level mode scopes".to_owned(),
+            "declared outside the declared top-level scopes".to_owned(),
         )),
     }
     Ok(())

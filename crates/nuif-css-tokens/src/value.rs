@@ -2,46 +2,113 @@
 
 use nuif_core::{Document, PropertyValue, TokenType, srgb_color_components, srgb_color_value};
 
+/// Source unit of a dimension value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unit {
+    None,
+    Px,
+    Rem,
+}
+
 /// A parsed custom-property value inside the profile.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CssValue {
-    Literal(PropertyValue, TokenType),
-    /// `var(--name)` without a fallback; holds `name`.
-    Alias(String),
+    Literal {
+        value: PropertyValue,
+        token_type: TokenType,
+        unit: Unit,
+    },
+    /// `var(--name)` or `var(--name, fallback)`.
+    Alias {
+        name: String,
+        /// Byte range of the trimmed fallback within the raw value.
+        fallback: Option<(usize, usize)>,
+    },
 }
 
 /// Parses `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, integer-channel `rgb()` and
-/// `rgba()`, `<number>px`, plain decimal numbers and `var(--name)`.
-/// Returns `None` for every other value.
+/// `rgba()`, `<number>px`, `<number>rem` (with a declared root size), plain
+/// decimal numbers and `var(--name)` with an optional fallback. Returns `None`
+/// for every other value.
 #[must_use]
-pub fn parse_css_value(raw: &str) -> Option<CssValue> {
-    let raw = raw.trim();
+pub fn parse_css_value(raw: &str, root_font_size_px: Option<f64>) -> Option<CssValue> {
+    if raw.trim() != raw {
+        return None;
+    }
+    if let Some(inner) = raw
+        .strip_prefix("var(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let (name_part, fallback) = match top_level_comma(inner) {
+            Some(comma) => {
+                let rest = &inner[comma + 1..];
+                let leading = rest.len() - rest.trim_start().len();
+                let trimmed = rest.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                let start = 4 + comma + 1 + leading;
+                (&inner[..comma], Some((start, start + trimmed.len())))
+            }
+            None => (inner, None),
+        };
+        let name = name_part.trim().strip_prefix("--")?;
+        let valid = !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+        return valid.then(|| CssValue::Alias {
+            name: name.to_owned(),
+            fallback,
+        });
+    }
+    parse_literal(raw, root_font_size_px)
+}
+
+/// Parses a literal (non-alias) value.
+#[must_use]
+pub fn parse_literal(raw: &str, root_font_size_px: Option<f64>) -> Option<CssValue> {
+    let literal = |value, token_type, unit| CssValue::Literal {
+        value,
+        token_type,
+        unit,
+    };
     if let Some(hex) = raw.strip_prefix('#') {
-        return parse_hex(hex).map(|value| CssValue::Literal(value, TokenType::Color));
+        return parse_hex(hex).map(|value| literal(value, TokenType::Color, Unit::None));
     }
     if let Some(inner) = raw
         .strip_prefix("rgba(")
         .or_else(|| raw.strip_prefix("rgb("))
         .and_then(|rest| rest.strip_suffix(')'))
     {
-        return parse_rgb(inner).map(|value| CssValue::Literal(value, TokenType::Color));
+        return parse_rgb(inner).map(|value| literal(value, TokenType::Color, Unit::None));
     }
-    if let Some(inner) = raw
-        .strip_prefix("var(")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        let name = inner.trim().strip_prefix("--")?;
-        let valid = !name.is_empty()
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-        return valid.then(|| CssValue::Alias(name.to_owned()));
+    if let Some(number) = raw.strip_suffix("rem") {
+        let root = root_font_size_px?;
+        let value = parse_decimal(number)? * root;
+        return value
+            .is_finite()
+            .then(|| literal(PropertyValue::Real(value), TokenType::Dimension, Unit::Rem));
     }
     if let Some(number) = raw.strip_suffix("px") {
         return parse_decimal(number)
-            .map(|value| CssValue::Literal(PropertyValue::Real(value), TokenType::Dimension));
+            .map(|value| literal(PropertyValue::Real(value), TokenType::Dimension, Unit::Px));
     }
-    parse_decimal(raw).map(|value| CssValue::Literal(PropertyValue::Real(value), TokenType::Number))
+    parse_decimal(raw)
+        .map(|value| literal(PropertyValue::Real(value), TokenType::Number, Unit::None))
+}
+
+fn top_level_comma(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b',' if depth == 0 => return Some(index),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_decimal(text: &str) -> Option<f64> {
@@ -67,23 +134,21 @@ fn parse_hex(hex: &str) -> Option<PropertyValue> {
     }
     let nibble = |index: usize| u8::from_str_radix(&hex[index..=index], 16).ok();
     let pair = |index: usize| u8::from_str_radix(&hex[index..index + 2], 16).ok();
-    let [r, g, b, a] = match hex.len() {
+    let mut channels = [255_u8; 4];
+    match hex.len() {
         3 | 4 => {
-            let mut channels = [255_u8; 4];
             for (index, channel) in channels.iter_mut().enumerate().take(hex.len()) {
                 *channel = nibble(index)? * 17;
             }
-            channels
         }
         6 | 8 => {
-            let mut channels = [255_u8; 4];
             for (index, channel) in channels.iter_mut().enumerate().take(hex.len() / 2) {
                 *channel = pair(index * 2)?;
             }
-            channels
         }
         _ => return None,
-    };
+    }
+    let [r, g, b, a] = channels;
     Some(srgb_color_value(
         byte_component(r),
         byte_component(g),
@@ -152,25 +217,27 @@ fn exact_byte(component: f64) -> Option<u8> {
     (byte_component(byte).to_bits() == component.to_bits()).then_some(byte)
 }
 
-/// Canonical CSS text for a token value, or `None` when the value has no exact
-/// representation in the profile.
+/// Canonical CSS text for a literal value in `unit`, or `None` when the value
+/// has no exact representation in the profile.
 #[must_use]
-pub fn css_value_text(
-    document: &Document,
+pub fn literal_text(
     token_type: TokenType,
+    unit: Unit,
     value: &PropertyValue,
+    root_font_size_px: Option<f64>,
 ) -> Option<String> {
-    match value {
-        PropertyValue::Token(target) => document
-            .tokens
-            .get(target)
-            .map(|token| format!("var(--{})", token.name)),
-        PropertyValue::Real(number) if number.is_finite() => match token_type {
-            TokenType::Dimension => Some(format!("{number}px")),
-            TokenType::Number => Some(format!("{number}")),
-            _ => None,
+    match (token_type, value) {
+        (TokenType::Dimension, PropertyValue::Real(number)) if number.is_finite() => match unit {
+            Unit::Rem => {
+                let root = root_font_size_px?;
+                Some(format!("{}rem", number / root))
+            }
+            Unit::Px | Unit::None => Some(format!("{number}px")),
         },
-        PropertyValue::Object(_) if token_type == TokenType::Color => {
+        (TokenType::Number, PropertyValue::Real(number)) if number.is_finite() => {
+            Some(format!("{number}"))
+        }
+        (TokenType::Color, PropertyValue::Object(_)) => {
             let [r, g, b, a] = srgb_color_components(value)?;
             let (r, g, b) = (exact_byte(r)?, exact_byte(g)?, exact_byte(b)?);
             if a.to_bits() == 1.0_f64.to_bits() {
@@ -182,5 +249,27 @@ pub fn css_value_text(
             }
         }
         _ => None,
+    }
+}
+
+/// Canonical CSS text for any token value: a literal in `unit` or a
+/// `var(--name)` alias with the optional retained fallback text.
+#[must_use]
+pub fn css_value_text(
+    document: &Document,
+    token_type: TokenType,
+    unit: Unit,
+    value: &PropertyValue,
+    fallback: Option<&str>,
+    root_font_size_px: Option<f64>,
+) -> Option<String> {
+    match value {
+        PropertyValue::Token(target) => document.tokens.get(target).map(|token| {
+            fallback.map_or_else(
+                || format!("var(--{})", token.name),
+                |fallback| format!("var(--{}, {fallback})", token.name),
+            )
+        }),
+        literal => literal_text(token_type, unit, literal, root_font_size_px),
     }
 }
