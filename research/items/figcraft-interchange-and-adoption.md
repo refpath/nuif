@@ -227,7 +227,10 @@ scenario (variant switch, creation from the set) passed. Instance overrides
 are planned with `node.set` on the corresponding materialized child and
 removed with `component.resetOverride`; a native override scenario passed.
 Instance-swap properties map to component parameters bound to nested
-instances; a native swap scenario passed. Slot properties and definition
+instances; a native swap scenario passed. FigCraft turns layers
+counter-clockwise about their centre and reports the rotated origin, rounded
+to 0.01 px for other angles; right-angle rotations of freeform layers convert
+exactly and a native rotation scenario passed. Slot properties and definition
 plans remain open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds

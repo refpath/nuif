@@ -412,4 +412,5 @@ and their instances, reading bindings from the saved `.figcraft` file because
 `node.get` does not report them, and maps a component set whose variants
 correspond as one component with enum parameters. Native text, component and
 set scenarios passed, including planned instance overrides and instance
-swaps. Slot properties, definition plans and rotation remain open.
+swaps, and right-angle rotations convert exactly. Slot properties, definition
+plans and other rotation angles remain open.
