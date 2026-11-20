@@ -2272,3 +2272,119 @@ fn component_definition_changes_are_planned() {
         json!({"id": plan.steps[0].params["id"], "name": "Accent", "type": "boolean", "default": true})
     );
 }
+
+const BOUND: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-bound.json");
+const BOUND_SAVED: &str =
+    include_str!("../../../adapters/figcraft/fixtures/nodes-bound-saved.json");
+const BOUND_VARIABLES: &str =
+    include_str!("../../../adapters/figcraft/fixtures/variables-bound.json");
+
+fn bound_fixture() -> (NodeSnapshot, SavedSupplement, VariablesContext) {
+    let variables = import_snapshot(
+        &parse_snapshot(BOUND_VARIABLES.as_bytes()).unwrap(),
+        &VariablesCorrespondence::default(),
+    )
+    .unwrap();
+    (
+        parse_node_snapshot(BOUND.as_bytes()).unwrap(),
+        parse_saved_document(BOUND_SAVED.as_bytes()).unwrap(),
+        VariablesContext {
+            tokens: variables.document,
+            correspondence: variables.correspondence,
+        },
+    )
+}
+
+#[test]
+fn bound_variables_map_to_token_bindings_in_their_modes() {
+    use nuif_core::BoundProperty;
+    let (snapshot, supplement, variables) = bound_fixture();
+    let imported = import_nodes_in(
+        &snapshot,
+        &NodeCorrespondence::default(),
+        NodeContext {
+            supplement: Some(&supplement),
+            variables: Some(&variables),
+        },
+    )
+    .unwrap();
+    let document = &imported.document;
+    assert_eq!(document.schema_version, 6);
+    let token = |name: &str| {
+        document
+            .tokens
+            .values()
+            .find(|token| token.name == name)
+            .unwrap()
+            .id
+    };
+    let card = entity_named(document, "Card");
+    assert_eq!(
+        card.authored.token_bindings,
+        BTreeMap::from([
+            (BoundProperty::Fill, token("surface")),
+            (BoundProperty::CornerRadius, token("radius")),
+            (BoundProperty::Gap, token("space")),
+            (BoundProperty::PaddingRight, token("space")),
+            (BoundProperty::PaddingLeft, token("space")),
+        ])
+    );
+    assert_eq!(
+        entity_named(document, "Title").authored.token_bindings,
+        BTreeMap::from([(BoundProperty::TextColor, token("ink"))])
+    );
+    // The swatch sits in a frame whose explicit mode (from the saved file)
+    // is Dark, so its bound fill resolves to the dark value it shows.
+    let dark = entity_named(document, "Dark").id;
+    assert_eq!(document.token_mode_selections[&dark].len(), 1);
+    let swatch = entity_named(document, "Swatch");
+    assert_eq!(
+        swatch.authored.token_bindings,
+        BTreeMap::from([(BoundProperty::Fill, token("surface"))])
+    );
+    assert_eq!(swatch.authored.fill.unwrap().red, 23.0 / 255.0);
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .all(|entry| !entry.pointer.contains("boundVariables")),
+        "{:?}",
+        imported.report.fidelity
+    );
+}
+
+#[test]
+fn bindings_that_disagree_with_the_host_are_kept_as_extensions() {
+    use nuif_core::BoundProperty;
+    let (snapshot, _, variables) = bound_fixture();
+    // Without the saved file NUIF cannot see the Dark mode.
+    let imported = import_nodes_in(
+        &snapshot,
+        &NodeCorrespondence::default(),
+        NodeContext {
+            supplement: None,
+            variables: Some(&variables),
+        },
+    )
+    .unwrap();
+    let swatch = entity_named(&imported.document, "Swatch");
+    assert!(
+        !swatch
+            .authored
+            .token_bindings
+            .contains_key(&BoundProperty::Fill)
+    );
+    let extension = &swatch.extensions.0[BINDINGS_NAMESPACE];
+    let fields: Value = serde_json::from_slice(&extension.bytes).unwrap();
+    assert_eq!(fields["fill"], json!("VariableID:1"));
+    assert!(imported.report.fidelity.iter().any(|entry| {
+        entry.pointer.ends_with("boundVariables/fill")
+            && matches!(entry.status, Fidelity::Approximated { .. })
+    }));
+    // Without variables, every binding is kept as an extension.
+    let plain = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let card = entity_named(&plain.document, "Card");
+    assert!(card.authored.token_bindings.is_empty());
+    assert!(card.extensions.0.contains_key(BINDINGS_NAMESPACE));
+}

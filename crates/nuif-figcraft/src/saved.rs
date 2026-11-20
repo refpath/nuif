@@ -18,7 +18,8 @@ pub const MAX_SAVED_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// The one saved-document version this reader understands.
 pub const SAVED_DOCUMENT_VERSION: u64 = 1;
 
-/// Facts from a saved file that `node.get` does not report, keyed by layer id.
+/// Facts from a saved file that `node.get` does not report, keyed by layer id:
+/// component bindings, instance sources and explicit variable modes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedSupplement {
     /// Layer id to `{field: property name}`; fields are `characters`,
@@ -26,6 +27,10 @@ pub struct SavedSupplement {
     pub bindings: BTreeMap<String, BTreeMap<String, String>>,
     /// Instance child layer id to the main-component layer it copies.
     pub sources: BTreeMap<String, String>,
+    /// Layer id to its explicit variable modes (`var_modes`): collection id
+    /// to mode id. `node.get` does not report them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modes: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Reads the supplement from `.figcraft` archive bytes.
@@ -86,6 +91,17 @@ pub fn parse_saved_document(bytes: &[u8]) -> Result<SavedSupplement, AdapterErro
                 .collect();
             if !fields.is_empty() {
                 supplement.bindings.insert(id.clone(), fields);
+            }
+        }
+        if let Some(modes) = node.get("var_modes").and_then(Value::as_object) {
+            let modes: BTreeMap<String, String> = modes
+                .iter()
+                .filter_map(|(collection, mode)| {
+                    Some((collection.clone(), mode.as_str()?.to_owned()))
+                })
+                .collect();
+            if !modes.is_empty() {
+                supplement.modes.insert(id.clone(), modes);
             }
         }
         if let Some(source) = node.get("source").and_then(Value::as_u64) {

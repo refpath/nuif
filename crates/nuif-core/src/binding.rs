@@ -307,6 +307,25 @@ fn same(left: &BoundValue, right: &BoundValue) -> bool {
     }
 }
 
+/// Bindings whose literal does not equal their token's value in the
+/// entity's modes, or that cannot apply, in entity then property order.
+#[must_use]
+pub fn stale_token_bindings(document: &Document) -> Vec<(EntityId, BoundProperty)> {
+    let mut stale = Vec::new();
+    for entity in document.entities.values() {
+        for (property, token) in &entity.authored.token_bindings {
+            let fresh = current(entity, *property).is_some_and(|literal| {
+                resolve(document, entity.id, *property, *token)
+                    .is_ok_and(|value| same(&value, &literal))
+            });
+            if !fresh {
+                stale.push((entity.id, *property));
+            }
+        }
+    }
+    stale
+}
+
 /// Validates every token binding (RFC 0019).
 pub(super) fn validate_token_bindings(document: &Document, diagnostics: &mut Vec<Diagnostic>) {
     for entity in document.entities.values() {

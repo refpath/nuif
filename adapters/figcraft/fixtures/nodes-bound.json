@@ -1,0 +1,148 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 160.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "boundVariables": {
+        "cornerRadius": "VariableID:4",
+        "fill": "VariableID:1",
+        "gap": "VariableID:3",
+        "paddingHorizontal": "VariableID:3"
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 29.0,
+            "x": 8.0,
+            "y": 0.0
+          },
+          "boundVariables": {
+            "fill": "VariableID:2"
+          },
+          "characters": "Hello",
+          "fills": [
+            {
+              "color": "#111111",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 3,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Title",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 29.0,
+          "x": 8.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "cornerRadius": 6.0,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 2,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 8.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "vertical",
+        "padding": [
+          0.0,
+          8.0,
+          0.0,
+          8.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "hug"
+      },
+      "type": "FRAME",
+      "width": 160.0,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 100.0,
+        "width": 200.0,
+        "x": 200.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 20.0,
+            "width": 20.0,
+            "x": 200.0,
+            "y": 0.0
+          },
+          "boundVariables": {
+            "fill": "VariableID:1"
+          },
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#171717",
+              "type": "solid"
+            }
+          ],
+          "height": 20.0,
+          "id": 5,
+          "name": "Swatch",
+          "type": "RECTANGLE",
+          "width": 20.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 100.0,
+      "id": 4,
+      "name": "Dark",
+      "type": "FRAME",
+      "width": 200.0,
+      "x": 200.0,
+      "y": 0.0
+    }
+  ]
+}

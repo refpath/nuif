@@ -397,6 +397,7 @@ fn variant_overrides(
     if node_type(default) != node_type(variant)
         || children(default).len() != children(variant).len()
         || unsupported_properties(default) != unsupported_properties(variant)
+        || default.get("boundVariables") != variant.get("boundVariables")
     {
         return Err(mismatch());
     }
@@ -698,7 +699,9 @@ fn match_instance_children(
         return Err("instance children differ from the main component".to_owned());
     }
     for ((child, source), layer) in instance.iter().zip(main).zip(definition_layers) {
-        if node_type(child) != node_type(source) {
+        if node_type(child) != node_type(source)
+            || child.get("boundVariables") != source.get("boundVariables")
+        {
             return Err("instance children differ from the main component".to_owned());
         }
         let definition = host_id(layer)
@@ -755,6 +758,11 @@ fn instance_state(
     faces: &mut Vec<FontFaceName>,
 ) -> Result<Option<InstanceState>, String> {
     let mut state = InstanceState::default();
+    // Variable bindings follow the main component; rebinding in an instance
+    // is outside the profile.
+    if node.get("boundVariables") != main.get("boundVariables") {
+        return Err("variable bindings that differ from the main component".to_owned());
+    }
     // The variant an instance shows sets the enum parameters.
     let enums = definition
         .parameters
@@ -1051,6 +1059,7 @@ const TEXT_KEYS: &[&str] = &[
     "opacity",
     "absolute",
     "overrides",
+    "boundVariables",
 ];
 
 /// Stable id of the linked font asset for one face.
@@ -1458,8 +1467,52 @@ pub fn import_nodes(
     import_nodes_with(snapshot, correspondence, None)
 }
 
+/// The variables a layer snapshot's bindings refer to: the document of a
+/// `variable.list` import (its tokens and collections) and its
+/// correspondence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VariablesContext {
+    pub tokens: Document,
+    pub correspondence: crate::VariablesCorrespondence,
+}
+
+/// What a layer import may draw on besides the snapshot.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NodeContext<'a> {
+    /// Component bindings, instance sources and explicit variable modes from
+    /// the saved file.
+    pub supplement: Option<&'a SavedSupplement>,
+    /// Variables for `boundVariables` (RFC 0019 token bindings).
+    pub variables: Option<&'a VariablesContext>,
+}
+
+/// Extension namespace of variable bindings the profile does not map.
+pub const BINDINGS_NAMESPACE: &str = "org.figcraft.bindings";
+
 /// [`import_nodes`] with component bindings and instance sources from a
 /// saved file, which `node.get` does not report.
+///
+/// # Errors
+///
+/// As [`import_nodes`].
+pub fn import_nodes_with(
+    snapshot: &NodeSnapshot,
+    correspondence: &NodeCorrespondence,
+    supplement: Option<&SavedSupplement>,
+) -> Result<ImportedNodes, AdapterError> {
+    import_nodes_in(
+        snapshot,
+        correspondence,
+        NodeContext {
+            supplement,
+            variables: None,
+        },
+    )
+}
+
+/// [`import_nodes`] with a saved-file supplement and variables: bound
+/// properties become token bindings (RFC 0019) and explicit variable modes
+/// become mode selections.
 ///
 /// # Errors
 ///
@@ -1468,11 +1521,12 @@ pub fn import_nodes(
     clippy::too_many_lines,
     reason = "identity repair and property mapping stay together so each fidelity outcome is auditable"
 )]
-pub fn import_nodes_with(
+pub fn import_nodes_in(
     snapshot: &NodeSnapshot,
     correspondence: &NodeCorrespondence,
-    supplement: Option<&SavedSupplement>,
+    context: NodeContext<'_>,
 ) -> Result<ImportedNodes, AdapterError> {
+    let supplement = context.supplement;
     let completed = complete_snapshot(snapshot);
     let snapshot = &completed;
     let components = mappable_components(&snapshot.roots);
@@ -2006,6 +2060,151 @@ pub fn import_nodes_with(
             }
         }
     }
+    // Variables (RFC 0019): tokens, explicit modes and bound properties.
+    let mut unmapped: BTreeMap<EntityId, (String, Map<String, Value>)> = BTreeMap::new();
+    if let Some(variables) = context.variables {
+        document.tokens.clone_from(&variables.tokens.tokens);
+        document
+            .token_collections
+            .clone_from(&variables.tokens.token_collections);
+        if let Some(supplement) = supplement {
+            for (host, modes) in &supplement.modes {
+                let Some(&entity) = ids.get(host) else {
+                    continue;
+                };
+                for (collection, mode) in modes {
+                    match (
+                        variables.correspondence.collections.get(collection),
+                        variables.correspondence.modes.get(mode),
+                    ) {
+                        (Some(collection), Some(mode)) => {
+                            document
+                                .token_mode_selections
+                                .entry(entity)
+                                .or_default()
+                                .insert(*collection, *mode);
+                        }
+                        _ => fidelity.push(FidelityEntry {
+                            target: CorrespondenceTarget::Entity { id: entity },
+                            pointer: host_pointer(host, "variableModes"),
+                            status: Fidelity::Unsupported {
+                                reason: "a variable mode of an unmapped collection".to_owned(),
+                            },
+                        }),
+                    }
+                }
+            }
+        }
+    }
+    for item in &walked {
+        let id = ids[&item.id];
+        let source = if node_type(item.node) == "COMPONENT_SET" {
+            children(item.node).first().unwrap_or(item.node)
+        } else {
+            item.node
+        };
+        let Some(bound) = source.get("boundVariables").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(entity) = document.entities.get_mut(&id) else {
+            continue;
+        };
+        if matches!(
+            entity.kind,
+            EntityKind::Unknown(_) | EntityKind::Instance { .. }
+        ) {
+            continue;
+        }
+        let is_text = entity.kind == EntityKind::Text;
+        for (field, variable) in bound {
+            let token = variable
+                .as_str()
+                .and_then(|variable| {
+                    context
+                        .variables
+                        .and_then(|variables| variables.correspondence.variables.get(variable))
+                })
+                .filter(|token| document.tokens.contains_key(token));
+            let properties = bound_properties_of(field, is_text);
+            match token {
+                Some(token) if !properties.is_empty() => {
+                    for property in properties {
+                        entity.authored.token_bindings.insert(*property, *token);
+                    }
+                }
+                _ => {
+                    unmapped
+                        .entry(id)
+                        .or_insert_with(|| (item.id.clone(), Map::new()))
+                        .1
+                        .insert(field.clone(), variable.clone());
+                }
+            }
+        }
+    }
+    // A binding whose host value differs from its token's value in the
+    // layer's modes (for example through a mode NUIF cannot see) is kept as
+    // an extension instead.
+    for (id, property) in nuif_core::stale_token_bindings(&document) {
+        let Some(entity) = document.entities.get_mut(&id) else {
+            continue;
+        };
+        let Some(token) = entity.authored.token_bindings.remove(&property) else {
+            continue;
+        };
+        let variable = context
+            .variables
+            .and_then(|variables| {
+                variables
+                    .correspondence
+                    .variables
+                    .iter()
+                    .find(|(_, candidate)| **candidate == token)
+                    .map(|(variable, _)| variable.clone())
+            })
+            .unwrap_or_default();
+        let host = ids
+            .iter()
+            .find(|(_, candidate)| **candidate == id)
+            .map(|(host, _)| host.clone())
+            .unwrap_or_default();
+        fidelity.push(FidelityEntry {
+            target: CorrespondenceTarget::Entity { id },
+            pointer: host_pointer(&host, &format!("boundVariables/{}", bind_field(property))),
+            status: Fidelity::Approximated {
+                reason: "the layer's value differs from its variable's value in the layer's modes; the binding is kept as an extension".to_owned(),
+            },
+        });
+        unmapped
+            .entry(id)
+            .or_insert_with(|| (host, Map::new()))
+            .1
+            .insert(bind_field(property).to_owned(), json!(variable));
+    }
+    for (id, (host, fields)) in unmapped {
+        let bytes = serde_json::to_vec(&fields)
+            .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+        if let Some(entity) = document.entities.get_mut(&id) {
+            entity.extensions.0.insert(
+                BINDINGS_NAMESPACE.to_owned(),
+                OpaquePayload {
+                    encoding: OpaqueEncoding::Octets,
+                    bytes,
+                },
+            );
+        }
+        document
+            .extension_declarations
+            .used
+            .insert(BINDINGS_NAMESPACE.to_owned());
+        fidelity.push(FidelityEntry {
+            target: CorrespondenceTarget::Entity { id },
+            pointer: host_pointer(&host, "boundVariables"),
+            status: Fidelity::PreservedUnrenderable {
+                namespace: BINDINGS_NAMESPACE.to_owned(),
+            },
+        });
+    }
     if document
         .entities
         .values()
@@ -2143,6 +2342,59 @@ fn unrotated_position(origin: (f64, f64), size: (f64, f64), turns: i64) -> (f64,
     let (half_width, half_height) = (size.0 / 2.0, size.1 / 2.0);
     let (dx, dy) = turn(turns, (half_width, half_height));
     (origin.0 + dx - half_width, origin.1 + dy - half_height)
+}
+
+/// Token-bound properties (RFC 0019) a `FigCraft` `boundVariables` field
+/// sets.
+fn bound_properties_of(field: &str, text: bool) -> &'static [nuif_core::BoundProperty] {
+    use nuif_core::BoundProperty as Bound;
+    match field {
+        "fill" if text => &[Bound::TextColor],
+        "fill" => &[Bound::Fill],
+        "stroke" => &[Bound::StrokeColor],
+        "strokeWeight" => &[Bound::StrokeWidth],
+        "cornerRadius" => &[Bound::CornerRadius],
+        "visible" => &[Bound::Visible],
+        "gap" => &[Bound::Gap],
+        "paddingHorizontal" => &[Bound::PaddingLeft, Bound::PaddingRight],
+        "paddingVertical" => &[Bound::PaddingTop, Bound::PaddingBottom],
+        "paddingTop" => &[Bound::PaddingTop],
+        "paddingRight" => &[Bound::PaddingRight],
+        "paddingBottom" => &[Bound::PaddingBottom],
+        "paddingLeft" => &[Bound::PaddingLeft],
+        "width" => &[Bound::Width],
+        "height" => &[Bound::Height],
+        "fontSize" if text => &[Bound::FontSize],
+        "lineHeight" if text => &[Bound::LineHeight],
+        "letterSpacing" if text => &[Bound::LetterSpacing],
+        "characters" if text => &[Bound::TextContent],
+        // FigCraft opacity variables are percentages; NUIF opacity is 0..1.
+        _ => &[],
+    }
+}
+
+/// The `variable.bind` field of one bound property.
+const fn bind_field(property: nuif_core::BoundProperty) -> &'static str {
+    use nuif_core::BoundProperty as Bound;
+    match property {
+        Bound::Fill | Bound::TextColor => "fill",
+        Bound::StrokeColor => "stroke",
+        Bound::StrokeWidth => "strokeWeight",
+        Bound::CornerRadius => "cornerRadius",
+        Bound::Opacity => "opacity",
+        Bound::Visible => "visible",
+        Bound::Gap => "gap",
+        Bound::PaddingTop => "paddingTop",
+        Bound::PaddingRight => "paddingRight",
+        Bound::PaddingBottom => "paddingBottom",
+        Bound::PaddingLeft => "paddingLeft",
+        Bound::Width => "width",
+        Bound::Height => "height",
+        Bound::FontSize => "fontSize",
+        Bound::LineHeight => "lineHeight",
+        Bound::LetterSpacing => "letterSpacing",
+        Bound::TextContent => "characters",
+    }
 }
 
 /// Kinds that hug their content: frames, components and instances.
