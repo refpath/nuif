@@ -230,8 +230,13 @@ Instance-swap properties map to component parameters bound to nested
 instances; a native swap scenario passed. FigCraft turns layers
 counter-clockwise about their centre and reports the rotated origin, rounded
 to 0.01 px for other angles; right-angle rotations of freeform layers convert
-exactly and a native rotation scenario passed. Slot properties and definition
-plans remain open.
+exactly and a native rotation scenario passed. Property definitions are
+planned with `component.addProperty`, `deleteProperty`, `editProperty` and
+`bindProperty`; FigCraft keeps an instance's shown value when a default
+changes and sets a bound layer to the default, so plans re-set affected
+instance values and refuse bindings whose layer does not show the default. A
+native definition scenario passed. Slot properties and variant edits remain
+open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
