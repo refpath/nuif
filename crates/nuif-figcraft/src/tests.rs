@@ -1,5 +1,6 @@
 use super::*;
 use nuif_css_tokens::{CssTokenProfile, ModeScope};
+use serde_json::json;
 
 const FIXTURE: &str = include_str!("../../../adapters/figcraft/fixtures/variables-list.json");
 
@@ -20,17 +21,23 @@ const CSS: &str = ":root {
 
 fn css_profile() -> CssTokenProfile {
     CssTokenProfile {
-        collection: "Colour".to_owned(),
+        collections: vec![nuif_css_tokens::CollectionProfile {
+            name: "Colour".to_owned(),
+            modes: vec!["Light".to_owned(), "Dark".to_owned()],
+        }],
         scopes: vec![
             ModeScope {
                 selector: ":root".to_owned(),
-                mode: "Light".to_owned(),
+                collection: None,
+                mode: None,
             },
             ModeScope {
                 selector: ".dark".to_owned(),
-                mode: "Dark".to_owned(),
+                collection: None,
+                mode: Some("Dark".to_owned()),
             },
         ],
+        root_font_size_px: None,
     }
 }
 
@@ -211,8 +218,24 @@ fn unsupported_documents_and_host_changes_are_refused() {
 
     let mut renamed_host = after.clone();
     renamed_host.collections[0].modes[1].name = "Night".to_owned();
+    let rename_back = plan_variables(&document, &renamed_host, &bound).unwrap();
+    assert_eq!(rename_back.steps.len(), 1);
+    assert_eq!(rename_back.steps[0].command, "variable.renameMode");
+    assert_eq!(rename_back.steps[0].params["name"], json!("Dark"));
+
+    let mut extra_mode_host = after.clone();
+    extra_mode_host.collections[0].modes.push(HostMode {
+        id: "VariableCollectionId:x/mode9".to_owned(),
+        name: "Sepia".to_owned(),
+    });
+    for variable in &mut extra_mode_host.variables {
+        let value = variable.values.values().next().unwrap().clone();
+        variable
+            .values
+            .insert("VariableCollectionId:x/mode9".to_owned(), value);
+    }
     assert!(matches!(
-        plan_variables(&document, &renamed_host, &bound),
+        plan_variables(&document, &extra_mode_host, &bound),
         Err(AdapterError::UnsupportedHostChange(_))
     ));
 
@@ -272,4 +295,247 @@ fn hostile_snapshots_are_refused() {
         import_snapshot(&orphan, &VariablesCorrespondence::default()),
         Err(AdapterError::InvalidSnapshot(_))
     ));
+}
+
+fn created_host() -> (Document, VariablesSnapshot, VariablesCorrespondence) {
+    let css = nuif_css_tokens::import_source(CSS, &css_profile()).unwrap();
+    let plan = plan_variables(
+        &css.document,
+        &VariablesSnapshot::default(),
+        &VariablesCorrespondence::default(),
+    )
+    .unwrap();
+    let after = simulate_plan(&VariablesSnapshot::default(), &plan).unwrap();
+    let bound = bind_results(&plan, &identity_results(&plan), &after).unwrap();
+    (css.document, after, bound)
+}
+
+#[test]
+fn link_matches_code_syntax_then_names_and_reports_the_rest() {
+    let (document, mut host, _) = created_host();
+    for variable in &mut host.variables {
+        if variable.name == "surface" {
+            variable.name = "colour/surface".to_owned();
+        }
+        if variable.name == "ink" {
+            variable.code_syntax.clear();
+        }
+    }
+    let template = host.variables[0].clone();
+    host.variables.push(HostVariable {
+        id: "VariableID:extra".to_owned(),
+        name: "legacy".to_owned(),
+        code_syntax: BTreeMap::new(),
+        ..template
+    });
+    let (linked, report) = link_correspondence(&document, &host);
+    assert_eq!(report.linked_collections, 1);
+    assert_eq!(report.linked_variables, 5);
+    assert_eq!(report.unmatched_host_variables, ["VariableID:extra"]);
+    assert_eq!(report.unmatched_tokens, Vec::<String>::new());
+
+    let refused = plan_variables(&document, &host, &linked);
+    assert!(matches!(
+        refused,
+        Err(AdapterError::UnsupportedHostChange(_))
+    ));
+
+    let options = HostOptions {
+        names_from_code_syntax: true,
+        retain_unmanaged: true,
+        allow_deletions: false,
+        ..HostOptions::default()
+    };
+    let plan = plan_variables_with(&document, &host, &linked, &options).unwrap();
+    assert!(
+        plan.steps
+            .iter()
+            .all(|step| step.params.get("name").is_none())
+    );
+    assert!(
+        plan.steps
+            .iter()
+            .all(|step| step.params["variable"] != json!("VariableID:extra"))
+    );
+
+    let deleting = HostOptions {
+        allow_deletions: true,
+        ..HostOptions::default()
+    };
+    let plan = plan_variables_with(&document, &host, &linked, &deleting).unwrap();
+    assert!(plan.steps.contains(&CommandStep {
+        command: "variable.delete".to_owned(),
+        params: json!({"variable": "VariableID:extra"}),
+        name: None,
+    }));
+}
+
+#[test]
+fn mode_and_collection_changes_are_planned_and_verified() {
+    let (mut document, host, bound) = created_host();
+    let collection_id = *document.token_collections.keys().next().unwrap();
+    let contrast = EntityId::new(9_001);
+    {
+        let collection = document.token_collections.get_mut(&collection_id).unwrap();
+        collection.name = "Theme".to_owned();
+        collection.modes[1].name = "Night".to_owned();
+        collection.modes.insert(
+            0,
+            nuif_core::TokenMode {
+                id: contrast,
+                name: "Contrast".to_owned(),
+            },
+        );
+        collection.default_mode = contrast;
+    }
+    // The new default mode takes each token's former default value; the
+    // former default becomes an explicit mode value where it differs.
+    let light = document.token_collections[&collection_id].modes[1].id;
+    let ids: Vec<EntityId> = document.tokens.keys().copied().collect();
+    for id in ids {
+        let value = document.tokens[&id].value.clone();
+        let collection = document.token_collections.get_mut(&collection_id).unwrap();
+        collection
+            .tokens
+            .get_mut(&id)
+            .unwrap()
+            .mode_values
+            .insert(light, value);
+    }
+    document.collapse_redundant_mode_values();
+
+    let plan = plan_variables(&document, &host, &bound).unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert!(commands.contains(&"variable.renameCollection"));
+    assert!(commands.contains(&"variable.renameMode"));
+    assert!(commands.contains(&"variable.addMode"));
+    assert!(commands.contains(&"variable.moveMode"));
+
+    let after = simulate_plan(&host, &plan).unwrap();
+    let rebound = bind_results(&plan, &identity_results(&plan), &after).unwrap();
+    let reimported = import_snapshot(&after, &rebound).unwrap();
+    assert_eq!(reimported.document, document);
+    assert_eq!(
+        plan_variables(&document, &after, &rebound).unwrap().steps,
+        []
+    );
+}
+
+#[test]
+fn correspondence_remap_follows_new_ids() {
+    let mut correspondence = VariablesCorrespondence::default();
+    correspondence
+        .variables
+        .insert("VariableID:9".to_owned(), EntityId::new(1));
+    correspondence.remap(&BTreeMap::from([(EntityId::new(1), EntityId::new(2))]));
+    assert_eq!(correspondence.variables["VariableID:9"], EntityId::new(2));
+}
+
+#[test]
+fn resolved_value_plans_keep_host_alias_structure() {
+    let (document, mut host, bound) = created_host();
+    // The designer replaced `accent`'s Light alias (to ink) with the literal
+    // ink value: resolved values are unchanged.
+    let ink_light = host
+        .variables
+        .iter()
+        .find(|variable| variable.name == "ink")
+        .unwrap()
+        .values[&host.collections[0].modes[0].id]
+        .clone();
+    let light = host.collections[0].modes[0].id.clone();
+    host.variables
+        .iter_mut()
+        .find(|variable| variable.name == "accent")
+        .unwrap()
+        .values
+        .insert(light.clone(), ink_light);
+    let resolved = HostOptions {
+        resolved_values: true,
+        ..HostOptions::default()
+    };
+    assert_eq!(
+        plan_variables(&document, &host, &bound)
+            .unwrap()
+            .steps
+            .len(),
+        1
+    );
+    assert_eq!(
+        plan_variables_with(&document, &host, &bound, &resolved)
+            .unwrap()
+            .steps,
+        []
+    );
+
+    // A source change to ink reaches the host's literal copy in accent.
+    let mut edited = document.clone();
+    let ink = token_named(&edited, "ink").id;
+    edited.tokens.get_mut(&ink).unwrap().value =
+        srgb_color_value(byte(40), byte(40), byte(40), 1.0);
+    let plan = plan_variables_with(&edited, &host, &bound, &resolved).unwrap();
+    let targets: Vec<(&str, &str)> = plan
+        .steps
+        .iter()
+        .map(|step| {
+            let id = step.params["variable"].as_str().unwrap();
+            let name = host
+                .variables
+                .iter()
+                .find(|variable| variable.id == id)
+                .unwrap()
+                .name
+                .as_str();
+            (name, step.params["mode"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(targets, [("ink", "Light"), ("accent", "Light")]);
+}
+
+#[test]
+fn link_only_plans_never_create_variables() {
+    let (mut document, host, bound) = created_host();
+    let collection_id = *document.token_collections.keys().next().unwrap();
+    let extra = EntityId::new(77);
+    document.tokens.insert(
+        extra,
+        Token {
+            id: extra,
+            name: "unlinked".to_owned(),
+            value: PropertyValue::Real(3.0),
+        },
+    );
+    document
+        .token_collections
+        .get_mut(&collection_id)
+        .unwrap()
+        .tokens
+        .insert(
+            extra,
+            nuif_core::CollectionToken {
+                token_type: TokenType::Number,
+                mode_values: BTreeMap::new(),
+            },
+        );
+    let options = HostOptions {
+        skip_unlinked: true,
+        ..HostOptions::default()
+    };
+    assert_eq!(
+        plan_variables_with(&document, &host, &bound, &options)
+            .unwrap()
+            .steps,
+        []
+    );
+    assert!(
+        plan_variables(&document, &host, &bound)
+            .unwrap()
+            .steps
+            .iter()
+            .any(|step| step.command == "variable.create")
+    );
 }

@@ -2,16 +2,23 @@
 //!
 //! Usage: `figcraft-variables-trial <figcraft-cli> <work-dir>`
 //!
-//! Imports a synthetic CSS token sheet, applies the generated plan with the
-//! real `figcraft-cli run`, re-reads `variable.list`, checks canonical-hash
-//! equality, a no-op plan, and a host edit that synchronizes back to exactly one
-//! CSS span edit. All files stay in `<work-dir>`; the report is written to
+//! Every scenario uses synthetic data and the real `figcraft-cli run`:
+//! 1. create: CSS tokens planned into an empty file, re-read, canonical-hash
+//!    equality and an empty no-op plan;
+//! 2. host edit: a `FigCraft` value edit synchronizes to exactly one CSS edit;
+//! 3. host addition: a variable created in `FigCraft` is inserted into the CSS
+//!    and its id is remapped in the correspondence;
+//! 4. link: an existing designer file (other names, `codeSyntax.WEB`, a missing
+//!    mode and an unrelated collection) is linked, updated and re-read while
+//!    unmanaged data stays untouched.
+//!
+//! All files stay in `<work-dir>`; the report is written to
 //! `<work-dir>/figcraft-variables-trial-report.json`.
 
-use nuif_css_tokens::{CssTokenProfile, ModeScope};
+use nuif_css_tokens::{CssSource, CssTokenProfile, ModeScope};
 use nuif_figcraft::{
-    CommandStep, VariablesCorrespondence, VariablesSnapshot, bind_results, import_snapshot,
-    parse_snapshot, plan_variables,
+    CommandStep, HostOptions, VariablesCorrespondence, VariablesPlan, VariablesSnapshot,
+    bind_results, import_snapshot_with, link_correspondence, parse_snapshot, plan_variables_with,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -34,23 +41,44 @@ const CSS: &str = ":root {
 
 fn profile() -> CssTokenProfile {
     CssTokenProfile {
-        collection: "Colour".to_owned(),
+        collections: vec![nuif_css_tokens::CollectionProfile {
+            name: "Colour".to_owned(),
+            modes: vec!["Light".to_owned(), "Dark".to_owned()],
+        }],
         scopes: vec![
             ModeScope {
                 selector: ":root".to_owned(),
-                mode: "Light".to_owned(),
+                collection: None,
+                mode: None,
             },
             ModeScope {
                 selector: ".dark".to_owned(),
-                mode: "Dark".to_owned(),
+                collection: None,
+                mode: Some("Dark".to_owned()),
             },
         ],
+        root_font_size_px: Some(16.0),
     }
+}
+
+fn sources() -> Vec<CssSource> {
+    vec![CssSource {
+        name: "tokens.css".to_owned(),
+        text: CSS.to_owned(),
+    }]
 }
 
 struct Host {
     cli: PathBuf,
     work: PathBuf,
+}
+
+fn command(name: &str, params: Value) -> CommandStep {
+    CommandStep {
+        command: name.to_owned(),
+        params,
+        name: None,
+    }
 }
 
 impl Host {
@@ -64,28 +92,58 @@ impl Host {
         let script = self.work.join(name);
         let text = serde_json::to_string_pretty(steps).map_err(|error| error.to_string())?;
         std::fs::write(&script, text).map_err(|error| error.to_string())?;
-        let mut command = Command::new(&self.cli);
-        command.arg("run").arg(&script).arg("--out").arg(output);
+        let mut process = Command::new(&self.cli);
+        process.arg("run").arg(&script).arg("--out").arg(output);
         if let Some(input) = input {
-            command.arg("--in").arg(input);
+            process.arg("--in").arg(input);
         }
-        command.arg("--automation-write-root").arg(&self.work);
-        let result = command.output().map_err(|error| error.to_string())?;
+        process.arg("--automation-write-root").arg(&self.work);
+        let result = process.output().map_err(|error| error.to_string())?;
         if !result.status.success() {
-            return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+            return Err(format!(
+                "{name}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            ));
         }
-        String::from_utf8_lossy(&result.stdout)
+        let lines: Vec<Value> = String::from_utf8_lossy(&result.stdout)
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).map_err(|error| error.to_string()))
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if lines.len() != steps.len() || lines.iter().any(|line| line["ok"] != json!(true)) {
+            return Err(format!("{name}: a step failed: {lines:?}"));
+        }
+        Ok(lines)
     }
-}
 
-fn list_step() -> CommandStep {
-    CommandStep {
-        command: "variable.list".to_owned(),
-        params: json!({}),
-        name: None,
+    /// Applies a plan plus a trailing `variable.list`; returns bound
+    /// correspondence and the post-apply snapshot.
+    fn apply(
+        &self,
+        name: &str,
+        plan: &VariablesPlan,
+        input: Option<&Path>,
+        output: &Path,
+    ) -> Result<(VariablesCorrespondence, VariablesSnapshot), String> {
+        let mut steps = plan.steps.clone();
+        steps.push(command("variable.list", json!({})));
+        let lines = self.run(name, &steps, input, output)?;
+        let results: Vec<Option<String>> = lines[..plan.steps.len()]
+            .iter()
+            .map(|line| line["result"]["id"].as_str().map(str::to_owned))
+            .collect();
+        let after = snapshot_from(&lines[plan.steps.len()])?;
+        let bound = bind_results(plan, &results, &after).map_err(|error| error.to_string())?;
+        Ok((bound, after))
+    }
+
+    fn list(&self, name: &str, file: &Path) -> Result<VariablesSnapshot, String> {
+        let lines = self.run(
+            name,
+            &[command("variable.list", json!({}))],
+            Some(file),
+            file,
+        )?;
+        snapshot_from(&lines[0])
     }
 }
 
@@ -94,76 +152,190 @@ fn snapshot_from(line: &Value) -> Result<VariablesSnapshot, String> {
     parse_snapshot(&bytes).map_err(|error| error.to_string())
 }
 
+fn hash(document: &nuif_core::Document) -> Result<String, String> {
+    nuif_codec::canonical_hash(document).map_err(|error| error.to_string())
+}
+
+fn scoped_hash(
+    document: &nuif_core::Document,
+    keep: &nuif_core::Document,
+) -> Result<String, String> {
+    let mut scoped = document.clone();
+    scoped
+        .token_collections
+        .retain(|id, _| keep.token_collections.contains_key(id));
+    scoped.tokens.retain(|id, _| keep.tokens.contains_key(id));
+    for collection in scoped.token_collections.values_mut() {
+        collection
+            .tokens
+            .retain(|id, _| keep.tokens.contains_key(id));
+    }
+    scoped.normalize_schema_version();
+    hash(&scoped)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the trial scenarios run in sequence and share host state"
+)]
 fn trial(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
     let version = Command::new(&host.cli)
         .arg("--version")
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|e| error(&e))?;
     let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
-    let file = host.work.join("trial.figcraft");
+    let options = HostOptions::default();
+    let file = host.work.join("create.figcraft");
 
-    let css = nuif_css_tokens::import_source(CSS, &profile()).map_err(|error| error.to_string())?;
-    let plan = plan_variables(
+    // 1. create
+    let css = nuif_css_tokens::import_sources(&sources(), &profile()).map_err(|e| error(&e))?;
+    let plan = plan_variables_with(
         &css.document,
         &VariablesSnapshot::default(),
         &VariablesCorrespondence::default(),
+        &options,
     )
-    .map_err(|error| error.to_string())?;
-    let mut steps = plan.steps.clone();
-    steps.push(list_step());
-    let lines = host.run("apply.json", &steps, None, &file)?;
-    if lines.len() != steps.len() || lines.iter().any(|line| line["ok"] != json!(true)) {
-        return Err(format!("apply failed: {lines:?}"));
-    }
-    let results: Vec<Option<String>> = lines[..plan.steps.len()]
-        .iter()
-        .map(|line| line["result"]["id"].as_str().map(str::to_owned))
-        .collect();
-    let after = snapshot_from(&lines[plan.steps.len()])?;
-    let bound = bind_results(&plan, &results, &after).map_err(|error| error.to_string())?;
-    let reimported = import_snapshot(&after, &bound).map_err(|error| error.to_string())?;
-    let expected_hash =
-        nuif_codec::canonical_hash(&css.document).map_err(|error| error.to_string())?;
-    let observed_hash =
-        nuif_codec::canonical_hash(&reimported.document).map_err(|error| error.to_string())?;
+    .map_err(|e| error(&e))?;
+    let (mut bound, after) = host.apply("create.json", &plan, None, &file)?;
+    let created = import_snapshot_with(&after, &bound, &options).map_err(|e| error(&e))?;
+    let create_hash_equal = hash(&created.document)? == hash(&css.document)?;
+    let noop =
+        plan_variables_with(&css.document, &after, &bound, &options).map_err(|e| error(&e))?;
 
-    let noop = plan_variables(&css.document, &after, &bound).map_err(|error| error.to_string())?;
-
+    // 2. host edit
     let surface = after
         .variables
         .iter()
         .find(|variable| variable.name == "surface")
-        .ok_or("surface variable is missing")?;
-    let edit = vec![
-        CommandStep {
-            command: "variable.set".to_owned(),
-            params: json!({"variable": surface.id, "mode": "Dark", "value": "#000000"}),
-            name: None,
-        },
-        list_step(),
-    ];
-    let edit_lines = host.run("edit.json", &edit, Some(&file), &file)?;
-    let edited = snapshot_from(edit_lines.last().ok_or("no edit output")?)?;
-    let host_edit = import_snapshot(&edited, &bound).map_err(|error| error.to_string())?;
-    let synced = nuif_css_tokens::synchronize(&css.retentive, &host_edit.document, &profile())
-        .map_err(|error| error.to_string())?;
-    let expected_css = CSS.replacen("  --surface: #171717;", "  --surface: #000000;", 1);
+        .ok_or("surface variable is missing")?
+        .id
+        .clone();
+    host.run(
+        "edit.json",
+        &[command(
+            "variable.set",
+            json!({"variable": surface, "mode": "Dark", "value": "#000000"}),
+        )],
+        Some(&file),
+        &file,
+    )?;
+    let edited = host.list("edit-list.json", &file)?;
+    let host_edit = import_snapshot_with(&edited, &bound, &options).map_err(|e| error(&e))?;
+    let synced =
+        nuif_css_tokens::synchronize_sources(&css.retained, &host_edit.document, &profile())
+            .map_err(|e| error(&e))?;
+    let edit_ok = synced.edits[0].len() == 1
+        && synced.sources[0].text
+            == CSS.replacen("  --surface: #171717;", "  --surface: #000000;", 1);
 
-    let passed = expected_hash == observed_hash
+    // 3. host addition with id remapping
+    host.run(
+        "add.json",
+        &[command(
+            "variable.create",
+            json!({"collection": "Colour", "name": "gap-lg", "type": "number", "values": {"Light": 24, "Dark": 20}}),
+        ), command("variable.update", json!({"variable": "gap-lg", "scopes": ["GAP"]}))],
+        Some(&file),
+        &file,
+    )?;
+    let added = host.list("add-list.json", &file)?;
+    let host_added = import_snapshot_with(&added, &bound, &options).map_err(|e| error(&e))?;
+    let retained = nuif_css_tokens::RetainedSources {
+        sources: synced.sources.clone(),
+        document: nuif_css_tokens::import_sources(&synced.sources, &profile())
+            .map_err(|e| error(&e))?
+            .document,
+        reports: synced.reports.clone(),
+    };
+    let inserted =
+        nuif_css_tokens::synchronize_sources(&retained, &host_added.document, &profile())
+            .map_err(|e| error(&e))?;
+    // The import's correspondence already names the new host variable.
+    bound = host_added.correspondence.clone();
+    bound.remap(&inserted.remapped);
+    let reread = import_snapshot_with(&added, &bound, &options).map_err(|e| error(&e))?;
+    let reimported_css =
+        nuif_css_tokens::import_sources(&inserted.sources, &profile()).map_err(|e| error(&e))?;
+    let addition_ok = inserted.remapped.len() == 1
+        && inserted.sources[0].text.contains("  --gap-lg: 24px;\n")
+        && inserted.sources[0].text.contains("  --gap-lg: 20px;\n")
+        && hash(&reread.document)? == hash(&reimported_css.document)?;
+
+    // 4. link an existing designer file
+    let designer = host.work.join("designer.figcraft");
+    host.run(
+        "designer.json",
+        &[
+            command("variable.createCollection", json!({"name": "Primitives", "modes": ["Base"]})),
+            command("variable.create", json!({"collection": "Primitives", "name": "grey/900", "type": "color", "value": "#111111"})),
+            command("variable.createCollection", json!({"name": "Colour", "modes": ["Light"]})),
+            command("variable.create", json!({"collection": "Colour", "name": "colour/surface", "type": "color", "value": "#EEEEEE"})),
+            command("variable.update", json!({"variable": "colour/surface", "codeSyntax": {"WEB": "var(--surface)"}})),
+            command("variable.create", json!({"collection": "Colour", "name": "colour/legacy", "type": "color", "value": "#123456"})),
+        ],
+        None,
+        &designer,
+    )?;
+    let existing = host.list("designer-list.json", &designer)?;
+    let (linked, link_report) = link_correspondence(&css.document, &existing);
+    let link_options = HostOptions {
+        names_from_code_syntax: true,
+        retain_unmanaged: true,
+        allow_deletions: false,
+        resolved_values: false,
+        skip_unlinked: false,
+    };
+    let link_plan = plan_variables_with(&css.document, &existing, &linked, &link_options)
+        .map_err(|e| error(&e))?;
+    let (link_bound, linked_after) =
+        host.apply("link.json", &link_plan, Some(&designer), &designer)?;
+    let link_import =
+        import_snapshot_with(&linked_after, &link_bound, &link_options).map_err(|e| error(&e))?;
+    let unmanaged_kept = linked_after
+        .variables
+        .iter()
+        .any(|variable| variable.name == "grey/900")
+        && linked_after
+            .variables
+            .iter()
+            .any(|variable| variable.name == "colour/legacy")
+        && linked_after
+            .variables
+            .iter()
+            .any(|variable| variable.name == "colour/surface");
+    let link_ok = link_report.linked_variables == 1
+        && link_plan
+            .steps
+            .iter()
+            .any(|step| step.command == "variable.addMode")
+        && unmanaged_kept
+        && scoped_hash(&link_import.document, &css.document)? == hash(&css.document)?;
+    let link_noop = plan_variables_with(&css.document, &linked_after, &link_bound, &link_options)
+        .map_err(|e| error(&e))?;
+
+    let passed = create_hash_equal
         && noop.steps.is_empty()
-        && synced.edits.len() == 1
-        && synced.source == expected_css;
+        && edit_ok
+        && addition_ok
+        && link_ok
+        && link_noop.steps.is_empty();
     Ok(json!({
         "schema_version": 1,
         "profile": nuif_figcraft::PROFILE_NAME,
         "host_version": version,
-        "plan_steps": plan.steps.len(),
-        "expected_canonical_hash": expected_hash,
-        "observed_canonical_hash": observed_hash,
-        "noop_plan_steps": noop.steps.len(),
-        "host_edit_css_edits": synced.edits.len(),
-        "host_edit_css_matches_expected": synced.source == expected_css,
-        "import_unsupported_entries": reimported.report.fidelity.iter().filter(|entry| matches!(entry.status, nuif_core::Fidelity::Unsupported { .. })).count(),
+        "create": {"plan_steps": plan.steps.len(), "canonical_hash_equal": create_hash_equal, "noop_plan_steps": noop.steps.len()},
+        "host_edit": {"css_edits": synced.edits[0].len(), "matches_expected": edit_ok},
+        "host_addition": {"remapped": inserted.remapped.len(), "passed": addition_ok},
+        "link": {
+            "linked_variables": link_report.linked_variables,
+            "unmatched_tokens": link_report.unmatched_tokens.len(),
+            "unmatched_host_variables": link_report.unmatched_host_variables.len(),
+            "plan_steps": link_plan.steps.len(),
+            "unmanaged_kept": unmanaged_kept,
+            "passed": link_ok,
+            "noop_plan_steps": link_noop.steps.len(),
+        },
         "passed": passed,
     }))
 }
