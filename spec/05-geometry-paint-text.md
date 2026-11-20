@@ -12,6 +12,14 @@ Geometry follows established 2D vector mathematics: affine transforms, rectangle
 
 Paint supports solid colors, gradients, images, strokes, opacity, clipping/masks and compositing/blend modes. Color values MUST declare a color space; conversions are evaluator responsibilities.
 
+## Token bindings (RFC 0019)
+
+Envelope version 6 lets an entity bind fills, text and stroke colours,
+stroke width, corner radius, opacity, visibility, gap, padding, fixed sizes
+and text metrics to tokens. A bound literal equals its token's value in the
+entity's effective modes; writers refresh bound literals and a stale literal
+is invalid.
+
 ## Linked fonts and text style (RFC 0017)
 
 Envelope version 4 lets a text request the face declared on its font asset

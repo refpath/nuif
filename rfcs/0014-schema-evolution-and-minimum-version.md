@@ -55,8 +55,9 @@ semantic change.
 Version 2 introduces `token_collections` and `token_mode_selections`
 (RFC 0015), version 3 entity visual properties (RFC 0016), version 4 linked
 fonts and text style (RFC 0017) and version 5 component definitions, bindings
-and instance state (RFC 0018). `MAX_DOCUMENT_SCHEMA_VERSION` is 5; entity and
-asset records stay at version 1.
+and instance state (RFC 0018) and version 6 token bindings on entity
+properties (RFC 0019). `MAX_DOCUMENT_SCHEMA_VERSION` is 6; entity and asset
+records stay at version 1.
 
 ## Compatibility
 
