@@ -79,7 +79,7 @@ fn run() -> Result<(), String> {
         "profile": {
             "name": nuif_penpot::PROFILE_NAME,
             "foreign_producer": "@penpot/library 1.1.0",
-            "zip_reader": "zip 9.0.3",
+            "zip_reader": "zip 9.8.1",
             "package_limit_bytes": MAX_PACKAGE_BYTES,
             "member_limit_bytes": MAX_MEMBER_BYTES,
             "mapped_semantics": ["identity", "one page and board", "direct containment", "rectangle", "ellipse", "literal text", "pinned font metadata", "opaque quantized sRGB fill"],

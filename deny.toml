@@ -32,6 +32,14 @@ skip-tree = [
 
 [advisories]
 yanked = "deny"
+# Unmaintained notices without a maintained replacement release. Each entry
+# names the only dependency path; remove it when that path changes.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono reaches only nuif-mcp through rmcp 3.11.0 and schemars; no maintained release replaces it there" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant reaches only the Linux editor accessibility bridge through accesskit_unix and masonry_winit" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names reaches only the Linux editor accessibility bridge through accesskit_unix and masonry_winit" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive reaches only the Linux editor accessibility bridge through accesskit_unix and masonry_winit" },
+]
 
 [sources]
 unknown-registry = "deny"

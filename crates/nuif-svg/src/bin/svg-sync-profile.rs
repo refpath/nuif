@@ -69,7 +69,7 @@ fn run() -> Result<(), String> {
         },
         "profile": {
             "name": nuif_svg::PROFILE_NAME,
-            "xml_parser": "roxmltree 0.21.1",
+            "xml_parser": "roxmltree 0.21.2",
             "dtd": "disabled",
             "source_limit_bytes": MAX_SOURCE_BYTES,
             "xml_node_limit": MAX_XML_NODES,

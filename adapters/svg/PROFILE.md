@@ -51,7 +51,7 @@ equivalence after arbitrary unmarked SVG is inserted.
 
 ## Resource and parser contract
 
-Input is UTF-8 and limited to 1 MiB. `roxmltree` 0.21.1 parses at most 16,384
+Input is UTF-8 and limited to 1 MiB. `roxmltree` 0.21.2 parses at most 16,384
 nodes with DTD parsing disabled and no external entity resolver. Mapped elements
 must use the SVG namespace and be direct children of mapped surface/container
 elements. Duplicate identities, inconsistent kind/tag pairs, non-canonical
