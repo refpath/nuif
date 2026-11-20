@@ -58,6 +58,7 @@ fn profile() -> CssTokenProfile {
             },
         ],
         root_font_size_px: Some(16.0),
+        string_tokens: Vec::new(),
     }
 }
 

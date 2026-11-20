@@ -237,6 +237,9 @@ pub fn literal_text(
         (TokenType::Number, PropertyValue::Real(number)) if number.is_finite() => {
             Some(format!("{number}"))
         }
+        (TokenType::String, PropertyValue::String(text)) if is_raw_value(text) => {
+            Some(text.clone())
+        }
         (TokenType::Color, PropertyValue::Object(_)) => {
             let [r, g, b, a] = srgb_color_components(value)?;
             let (r, g, b) = (exact_byte(r)?, exact_byte(g)?, exact_byte(b)?);
@@ -272,4 +275,41 @@ pub fn css_value_text(
         }),
         literal => literal_text(token_type, unit, literal, root_font_size_px),
     }
+}
+
+/// Whether `text` can stand as a declaration value without changing the
+/// surrounding CSS structure: non-empty, trimmed, one line, no comment
+/// opener, no `;`, `{` or `}` outside strings, balanced parentheses and
+/// closed strings.
+#[must_use]
+pub fn is_raw_value(text: &str) -> bool {
+    if text.is_empty() || text.trim() != text || text.contains('\n') || text.contains("/*") {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for character in text.chars() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == open {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return false,
+            },
+            ';' | '{' | '}' => return false,
+            _ => {}
+        }
+    }
+    quote.is_none() && depth == 0
 }

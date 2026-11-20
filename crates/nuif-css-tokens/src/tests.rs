@@ -49,6 +49,7 @@ fn profile() -> CssTokenProfile {
         collections: vec![collection_profile("Colour", &["Light", "Dark"])],
         scopes: vec![scope(":root", None), scope(".dark", Some("Dark"))],
         root_font_size_px: Some(16.0),
+        string_tokens: Vec::new(),
     }
 }
 
@@ -193,6 +194,7 @@ fn shared_base_with_per_mode_overrides_follows_cascade_order() {
             scope(".dark", Some("Dark")),
         ],
         root_font_size_px: None,
+        string_tokens: Vec::new(),
     };
     let imported = import_source(source, &profile).unwrap();
     let document = &imported.document;
@@ -545,4 +547,53 @@ fn primitives_and_semantic_tokens_map_to_separate_collections() {
         statuses(&imported.retentive.report, is_unsupported),
         ["/css/source/custom_properties/--accent"]
     );
+}
+
+#[test]
+fn declared_string_tokens_keep_their_exact_text() {
+    let source = ":root {\n  --duration-fast: 150ms;\n  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);\n  --font-sans: \"Inter\", system-ui, sans-serif;\n  --font-display: var(--font-sans);\n  --shadow-sm: 0 1px 2px rgba(10, 10, 10, 0.08);\n}\n";
+    let mut profile = profile();
+    profile.string_tokens = vec![
+        "duration-*".to_owned(),
+        "ease-*".to_owned(),
+        "font-*".to_owned(),
+        "shadow-sm".to_owned(),
+    ];
+    let imported = import_source(source, &profile).unwrap();
+    let document = &imported.document;
+    assert_eq!(
+        document.tokens[&token("font-sans")].value,
+        PropertyValue::String("\"Inter\", system-ui, sans-serif".to_owned())
+    );
+    assert_eq!(
+        document.tokens[&token("font-display")].value,
+        PropertyValue::Token(token("font-sans"))
+    );
+    assert_eq!(
+        collection(document).tokens[&token("duration-fast")].token_type,
+        TokenType::String
+    );
+    assert_eq!(
+        statuses(&imported.retentive.report, is_unsupported),
+        Vec::<String>::new()
+    );
+
+    let mut edited = document.clone();
+    edited
+        .tokens
+        .get_mut(&token("duration-fast"))
+        .unwrap()
+        .value = PropertyValue::String("120ms".to_owned());
+    let synced = synchronize(&imported.retentive, &edited, &profile).unwrap();
+    assert_eq!(synced.source, source.replacen("150ms", "120ms", 1));
+
+    edited
+        .tokens
+        .get_mut(&token("duration-fast"))
+        .unwrap()
+        .value = PropertyValue::String("1ms; color: red".to_owned());
+    assert!(matches!(
+        synchronize(&imported.retentive, &edited, &profile),
+        Err(AdapterError::UnrepresentableValue { .. })
+    ));
 }

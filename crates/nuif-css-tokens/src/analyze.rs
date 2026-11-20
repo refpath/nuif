@@ -248,9 +248,22 @@ fn resolve_declaration(
     declaration: &Declaration,
     declared: &BTreeSet<String>,
     root: Option<f64>,
+    as_string: bool,
 ) -> Result<Resolved, String> {
     let text = &sources[declaration.source].text[declaration.span.start..declaration.span.end];
-    match parse_css_value(text, root) {
+    let parsed = parse_css_value(text, root);
+    if as_string && !matches!(parsed, Some(CssValue::Alias { .. })) {
+        if !crate::value::is_raw_value(text) {
+            return Err(format!("value `{text}` cannot be kept as a string token"));
+        }
+        return Ok(Resolved::Literal {
+            value: PropertyValue::String(text.to_owned()),
+            token_type: TokenType::String,
+            kind: SlotKind::Literal(Unit::None),
+            span: declaration.span,
+        });
+    }
+    match parsed {
         Some(CssValue::Literal {
             value,
             token_type,
@@ -364,8 +377,14 @@ pub(crate) fn analyze(
             let values = chosen
                 .into_iter()
                 .map(|declaration| {
-                    resolve_declaration(sources, declaration, &declared, root)
-                        .map(|value| (value, (declaration.source, declaration.span.start)))
+                    resolve_declaration(
+                        sources,
+                        declaration,
+                        &declared,
+                        root,
+                        profile.is_string_token(name),
+                    )
+                    .map(|value| (value, (declaration.source, declaration.span.start)))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok((collection, values))

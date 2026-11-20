@@ -55,6 +55,24 @@ pub struct CssTokenProfile {
     /// Pixels per `rem`; `rem` values are unsupported when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_font_size_px: Option<f64>,
+    /// Token names (exact, or a prefix ending in `*`) whose non-alias values
+    /// import as `string` tokens holding the exact declaration text, for
+    /// values without a typed form in this profile such as durations, easing
+    /// functions, font stacks and shadows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub string_tokens: Vec<String>,
+}
+
+impl CssTokenProfile {
+    /// Whether `name` matches a `string_tokens` pattern.
+    #[must_use]
+    pub fn is_string_token(&self, name: &str) -> bool {
+        self.string_tokens.iter().any(|pattern| {
+            pattern
+                .strip_suffix('*')
+                .map_or(pattern == name, |prefix| name.starts_with(prefix))
+        })
+    }
 }
 
 /// One named stylesheet. Later sources follow earlier ones in cascade order.

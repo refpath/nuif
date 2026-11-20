@@ -30,6 +30,13 @@ normalization; no selector matching takes place.
 Several sources may be imported together. Later sources follow earlier ones in
 cascade order.
 
+`string_tokens` lists token names (exact, or a prefix ending in `*`) whose
+non-alias values import as `string` tokens holding the exact declaration text,
+for values without a typed form such as durations, easing functions, font
+stacks and shadows. Such text must stay one balanced declaration value; edits
+that would add `;`, `{`, `}`, comments, newlines or unbalanced quotes or
+parentheses are refused.
+
 ## Cascade and identity
 
 For each token and mode, the governing declaration is the last mode-specific
@@ -48,6 +55,7 @@ new token. A mode value equal to the default-mode value is omitted.
 | `<number>px` | `dimension` |
 | `<number>rem` with a declared root size | `dimension` in pixels |
 | plain decimal number | `number` |
+| any value of a token matching `string_tokens` | `string` with the exact text |
 | `var(--other)` or `var(--other, fallback)`, `--other` declared in the sources | alias to `other` |
 | `var(--other, fallback)`, `--other` declared nowhere in the sources | the fallback literal, `approximated` |
 
@@ -115,6 +123,7 @@ values; equal-value collapse; base and per-mode overrides in cascade order;
 fallbacks and `rem`; multi-source override; byte fixpoint; single-span value,
 alias and dimension edits; override and new-token insertion with remapping;
 separate primitive and semantic collections with cross-collection aliases;
+declared string tokens with exact text and refused structure-breaking edits;
 stale, structural and unrepresentable refusals; ambiguous and cyclic
 declarations; hostile and limit inputs. `crates/nuif-cli/tests/token_commands.rs`
 checks the command-line wiring.
