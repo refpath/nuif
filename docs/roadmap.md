@@ -414,6 +414,8 @@ correspond as one component with enum parameters. Native text, component and
 set scenarios passed, including planned instance overrides and instance
 swaps and property definitions, and right-angle rotations convert exactly.
 A read-only dry run on a production design-system file showed that variable
-bindings on layer properties and named styles block most real layers; they
-are the next step, followed by slot properties, variant edits and other
+bindings on layer properties and named styles block most real layers.
+Proposed RFC 0019 adds token bindings on entity properties (envelope version
+6), and the layer profile maps and plans FigCraft variable bindings; named
+styles come next, followed by slot properties, variant edits and other
 rotation angles.

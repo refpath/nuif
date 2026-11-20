@@ -249,6 +249,14 @@ whose variants contain such text cannot be shown to correspond. Variable
 bindings on layer properties and named styles are therefore the next
 coverage step; they need a token-binding contract in the core model.
 
+Proposed RFC 0019 adds that contract: authoritative token bindings on entity
+properties whose literals equal the token's value in the entity's modes,
+with a refresh whose undo is exact. The layer profile maps `boundVariables`
+through the variables correspondence, reads explicit modes from the saved
+file's `var_modes` (which `node.get` omits), keeps bindings that disagree
+with the host as an extension, and plans `variable.bind`; a native binding
+scenario passed.
+
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
 lines are 32 px) and centres the line box. `node.get` does not report
