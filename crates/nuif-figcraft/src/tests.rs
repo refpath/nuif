@@ -2542,3 +2542,71 @@ fn token_binding_plans_bind_unbind_and_rebind() {
     remoded.refresh_token_bindings();
     assert!(format!("{}", plan_for(&remoded).unwrap_err()).contains("modes are read-only"));
 }
+
+const STYLED: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-styled.json");
+
+#[test]
+fn styled_text_maps_and_keeps_its_named_style() {
+    let snapshot = parse_node_snapshot(STYLED.as_bytes()).unwrap();
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let document = &imported.document;
+    let title = entity_named(document, "Title");
+    assert_eq!(title.kind, nuif_core::EntityKind::Text);
+    assert_eq!(title.authored.text.as_ref().unwrap().size, 20.0);
+    let styles: Value =
+        serde_json::from_slice(&title.extensions.0[STYLES_NAMESPACE].bytes).unwrap();
+    assert_eq!(styles, json!({"text": "S:1"}));
+    // Partly styled text is rich text.
+    assert!(matches!(
+        entity_named(document, "Mixed").kind,
+        nuif_core::EntityKind::Unknown(_)
+    ));
+
+    let identity = plan_nodes(
+        document,
+        &snapshot,
+        &imported.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current = import_nodes(&host, &NodeCorrespondence::default()).unwrap();
+    let id = entity_named(&current.document, "Title").id;
+    let mut retitled = current.document.clone();
+    retitled
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .authored
+        .text
+        .as_mut()
+        .unwrap()
+        .content = "Another title".to_owned();
+    let plan = plan_nodes(
+        &retitled,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].params["characters"], json!("Another title"));
+    let mut resized = current.document.clone();
+    resized
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .authored
+        .text
+        .as_mut()
+        .unwrap()
+        .size = 24.0;
+    let refused = plan_nodes(
+        &resized,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap_err();
+    assert!(format!("{refused}").contains("named style"));
+}

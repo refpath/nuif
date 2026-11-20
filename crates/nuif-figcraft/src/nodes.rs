@@ -398,6 +398,7 @@ fn variant_overrides(
         || children(default).len() != children(variant).len()
         || unsupported_properties(default) != unsupported_properties(variant)
         || default.get("boundVariables") != variant.get("boundVariables")
+        || style_references(default) != style_references(variant)
     {
         return Err(mismatch());
     }
@@ -701,6 +702,7 @@ fn match_instance_children(
     for ((child, source), layer) in instance.iter().zip(main).zip(definition_layers) {
         if node_type(child) != node_type(source)
             || child.get("boundVariables") != source.get("boundVariables")
+            || style_references(child) != style_references(source)
         {
             return Err("instance children differ from the main component".to_owned());
         }
@@ -760,8 +762,10 @@ fn instance_state(
     let mut state = InstanceState::default();
     // Variable bindings follow the main component; rebinding in an instance
     // is outside the profile.
-    if node.get("boundVariables") != main.get("boundVariables") {
-        return Err("variable bindings that differ from the main component".to_owned());
+    if node.get("boundVariables") != main.get("boundVariables")
+        || style_references(node) != style_references(main)
+    {
+        return Err("variable bindings or styles that differ from the main component".to_owned());
     }
     // The variant an instance shows sets the enum parameters.
     let enums = definition
@@ -1060,7 +1064,43 @@ const TEXT_KEYS: &[&str] = &[
     "absolute",
     "overrides",
     "boundVariables",
+    "styles",
+    "textStyleRanges",
 ];
+
+/// Extension namespace of the named styles a layer uses.
+pub const STYLES_NAMESPACE: &str = "org.figcraft.styles";
+
+/// Non-empty named-style references of a layer (`styles` entries that are
+/// not null).
+fn style_references(node: &Value) -> Map<String, Value> {
+    node.get("styles")
+        .and_then(Value::as_object)
+        .map(|styles| {
+            styles
+                .iter()
+                .filter(|(_, style)| !style.is_null())
+                .map(|(kind, style)| (kind.clone(), style.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `node.set` keys a named style governs: writing them would detach it.
+fn styled_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "text" => &[
+            "fontFamily",
+            "fontStyle",
+            "fontSize",
+            "lineHeight",
+            "letterSpacing",
+        ],
+        "fill" => &["fills"],
+        "stroke" => &["strokes"],
+        _ => &[],
+    }
+}
 
 /// Stable id of the linked font asset for one face.
 #[must_use]
@@ -1206,6 +1246,29 @@ fn plain_text(node: &Value) -> Result<(TextContent, FontFaceName), String> {
         .get("characters")
         .and_then(Value::as_str)
         .ok_or("characters are missing")?;
+    // One named text style over the whole text, or none: several ranges are
+    // rich text.
+    if let Some(ranges) = object.get("textStyleRanges") {
+        let style = node.pointer("/styles/text");
+        let length = content.encode_utf16().count();
+        let single = ranges
+            .as_array()
+            .is_some_and(|ranges| match ranges.as_slice() {
+                [] => true,
+                [range] => {
+                    range.get(0).and_then(Value::as_u64) == Some(0)
+                        && range
+                            .get(1)
+                            .and_then(Value::as_u64)
+                            .is_some_and(|end| usize::try_from(end).ok() == Some(length))
+                        && range.get(2).is_some_and(|id| Some(id) == style)
+                }
+                _ => false,
+            });
+        if !single {
+            return Err("text with several style ranges is outside the profile".to_owned());
+        }
+    }
     Ok((
         TextContent {
             content: content.to_owned(),
@@ -2059,6 +2122,48 @@ pub fn import_nodes_in(
                 });
             }
         }
+    }
+    // Named styles stay in FigCraft; their references are kept as an
+    // extension, and plans never write the properties they govern.
+    for item in &walked {
+        let id = ids[&item.id];
+        let source = if node_type(item.node) == "COMPONENT_SET" {
+            children(item.node).first().unwrap_or(item.node)
+        } else {
+            item.node
+        };
+        let styles = style_references(source);
+        let Some(entity) = document.entities.get_mut(&id) else {
+            continue;
+        };
+        if styles.is_empty()
+            || matches!(
+                entity.kind,
+                EntityKind::Unknown(_) | EntityKind::Instance { .. }
+            )
+        {
+            continue;
+        }
+        let bytes = serde_json::to_vec(&styles)
+            .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+        entity.extensions.0.insert(
+            STYLES_NAMESPACE.to_owned(),
+            OpaquePayload {
+                encoding: OpaqueEncoding::Octets,
+                bytes,
+            },
+        );
+        document
+            .extension_declarations
+            .used
+            .insert(STYLES_NAMESPACE.to_owned());
+        fidelity.push(FidelityEntry {
+            target: CorrespondenceTarget::Entity { id },
+            pointer: host_pointer(&item.id, "styles"),
+            status: Fidelity::PreservedUnrenderable {
+                namespace: STYLES_NAMESPACE.to_owned(),
+            },
+        });
     }
     // Variables (RFC 0019): tokens, explicit modes and bound properties.
     let mut unmapped: BTreeMap<EntityId, (String, Map<String, Value>)> = BTreeMap::new();
@@ -3360,6 +3465,26 @@ pub fn plan_nodes_in(
                         changed.insert(key, value);
                     }
                 }
+                if existing.extensions.0.get(STYLES_NAMESPACE)
+                    != entity.extensions.0.get(STYLES_NAMESPACE)
+                {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: named styles are read-only in {NODES_PROFILE_NAME}"
+                    )));
+                }
+                if let Some(styles) = entity.extensions.0.get(STYLES_NAMESPACE) {
+                    let styles: Map<String, Value> =
+                        serde_json::from_slice(&styles.bytes).unwrap_or_default();
+                    if let Some(key) = changed.keys().find(|key| {
+                        styles
+                            .keys()
+                            .any(|kind| styled_keys(kind).contains(&key.as_str()))
+                    }) {
+                        return Err(AdapterError::UnsupportedDocument(format!(
+                            "{pointer}: {key} follows a named style; change the style in FigCraft"
+                        )));
+                    }
+                }
                 // A literal write detaches a host binding, so the bindings
                 // it carries are bound again after it.
                 let rewritten: BTreeSet<nuif_core::BoundProperty> = changed
@@ -3614,10 +3739,20 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     for (key, value) in params {
         match key.as_str() {
             "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
-            | "strokeWeight" | "strokeAlign" | "clip" | "rotation" | "characters"
-            | "fontFamily" | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing"
-            | "textAlign" => {
+            | "strokeWeight" | "strokeAlign" | "clip" | "rotation" | "fontFamily" | "fontStyle"
+            | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" => {
                 object.insert(key.clone(), value.clone());
+            }
+            // One style over the whole text stays over the whole new text.
+            "characters" => {
+                object.insert(key.clone(), value.clone());
+                let length = value.as_str().map_or(0, |text| text.encode_utf16().count());
+                if let Some(Value::Array(ranges)) = object.get_mut("textStyleRanges")
+                    && let [range] = ranges.as_mut_slice()
+                    && let Some(end) = range.get_mut(1)
+                {
+                    *end = json!(length);
+                }
             }
             "textAutoResize" => {
                 // FigCraft derives a text's sizing from its auto-resize mode.

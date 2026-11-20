@@ -1,0 +1,164 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 56.0,
+        "width": 200.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 28.0,
+            "width": 100.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "characters": "Styled title",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 20.0,
+          "fontStyle": "Regular",
+          "height": 28.0,
+          "id": 4,
+          "letterSpacing": "0%",
+          "lineHeight": "28",
+          "name": "Title",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "styles": {
+            "effect": null,
+            "fill": null,
+            "grid": null,
+            "stroke": null,
+            "text": "S:1"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "textStyleRanges": [
+            [
+              0,
+              12,
+              "S:1"
+            ]
+          ],
+          "type": "TEXT",
+          "width": 100.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 28.0,
+            "width": 77.0,
+            "x": 0.0,
+            "y": 28.0
+          },
+          "characters": "Half styled",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 28.0,
+          "id": 5,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Mixed",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "styledRuns": [
+            {
+              "end": 4,
+              "start": 0,
+              "style": {
+                "case": "original",
+                "decoration": "none",
+                "fills": null,
+                "font_family": "Inter",
+                "font_size": 20.0,
+                "font_style": "Regular",
+                "letter_spacing": {
+                  "unit": "percent",
+                  "value": 0.0
+                },
+                "line_height": {
+                  "unit": "pixels",
+                  "value": 28.0
+                },
+                "link": null,
+                "style_id": "S:1"
+              }
+            }
+          ],
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "textStyleRanges": [
+            [
+              0,
+              4,
+              "S:1"
+            ]
+          ],
+          "type": "TEXT",
+          "width": 77.0,
+          "x": 0.0,
+          "y": 28.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 56.0,
+      "id": 3,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "vertical",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Card",
+      "sizing": {
+        "horizontal": "fixed",
+        "vertical": "hug"
+      },
+      "type": "FRAME",
+      "width": 200.0,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ]
+}

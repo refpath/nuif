@@ -139,6 +139,20 @@ components.
 Instance-swap values are written as host component ids. Slot properties are
 not mapped yet.
 
+## Named styles
+
+A layer's named styles (`styles` entries that are not null: `text`, `fill`,
+`stroke`, …) stay in FigCraft: the layer maps with the values it shows, and
+the references are kept in the `org.figcraft.styles` extension, reported
+`preserved_unrenderable`. Text maps when one text style covers all of it
+(`textStyleRanges` empty or one range from 0 to its UTF-16 length with the
+`styles.text` id); several ranges are rich text and keep it opaque. Plans
+refuse changes to the style references and to the properties a style
+governs (font family, style, size, line height and letter spacing for a text
+style; fills and strokes for paint styles), and keep characters edits, after
+which FigCraft extends the style over the new text. Instances and variants
+whose styles differ from their main or default variant stay opaque.
+
 ## Variable bindings
 
 With a `variable.list` snapshot (`VariablesContext`, `--variables` with
@@ -236,6 +250,9 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   letter spacing, centre alignment, colour) with a new wrapping caption, each
   followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
   passed on 2026-11-20.
+- Style tests: a captured fully styled title maps with its style kept, a
+  partly styled text stays opaque, a characters edit is planned and a size
+  change is refused; the native trial edits a styled title's characters.
 - Binding tests: a captured themed card, text and a swatch in a Dark frame
   import with independent token bindings and the swatch's dark value through
   the saved file's mode; without the mode the swatch's binding is kept as an

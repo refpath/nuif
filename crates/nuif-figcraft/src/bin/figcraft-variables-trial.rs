@@ -322,7 +322,9 @@ fn trial(host: &Host) -> Result<Value, String> {
     let sets = sets(host)?;
     let swaps = swaps(host)?;
     let bindings = bindings(host)?;
+    let styles = styles(host)?;
     let passed = layers["passed"] == json!(true)
+        && styles["passed"] == json!(true)
         && bindings["passed"] == json!(true)
         && swaps["passed"] == json!(true)
         && components["passed"] == json!(true)
@@ -354,6 +356,7 @@ fn trial(host: &Host) -> Result<Value, String> {
         "sets": sets,
         "swaps": swaps,
         "bindings": bindings,
+        "styles": styles,
         "passed": passed,
     }))
 }
@@ -1608,6 +1611,85 @@ fn bindings(host: &Host) -> Result<Value, String> {
         "edit_ok": edit_ok,
         "noop_steps": noop.steps.len(),
         "passed": import_ok && identity_ok && edit_ok,
+    }))
+}
+
+/// Named-style scenario: a text with a named text style imports with its
+/// style kept; its characters change and the style still covers the text.
+fn styles(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("styles.figcraft");
+    let script = vec![
+        command(
+            "node.create",
+            json!({"type": "text", "name": "Proto", "text": "x", "x": 400, "props": {"fontSize": 20, "lineHeight": 28}}),
+        ),
+        command(
+            "style.create",
+            json!({"type": "text", "name": "Heading", "from": {"$step": 0}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Card", "width": 200, "height": 80, "props": {"layout": "vertical", "sizingV": "hug"}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "text", "name": "Title", "parent": {"$step": 2}, "text": "Styled title"}),
+        ),
+        command(
+            "style.apply",
+            json!({"ids": [{"$step": 3}], "style": {"$step": 1}}),
+        ),
+    ];
+    let built = host.run("styles-build.json", &script, None, &file)?;
+    let card = built[2]["result"]["id"].clone();
+    let get = || vec![command("node.get", json!({"id": card}))];
+    let options = HostOptions::default();
+    let first = node_snapshot(&host.run("styles-get.json", &get(), Some(&file), &file)?);
+    let imported = import_nodes(&first, &NodeCorrespondence::default()).map_err(|e| error(&e))?;
+    let styled = imported.document.entities.values().any(|entity| {
+        entity
+            .extensions
+            .0
+            .contains_key(nuif_figcraft::STYLES_NAMESPACE)
+    });
+    let identity = plan_nodes(
+        &imported.document,
+        &first,
+        &imported.correspondence,
+        &options,
+    )
+    .map_err(|e| error(&e))?;
+    host.run("styles-identity.json", &identity.steps, Some(&file), &file)?;
+    let after = node_snapshot(&host.run("styles-after.json", &get(), Some(&file), &file)?);
+    let reread = import_nodes(&after, &NodeCorrespondence::default()).map_err(|e| error(&e))?;
+    let mut target = reread.document.clone();
+    let title = target
+        .entities
+        .values()
+        .find(|entity| entity.name.as_deref() == Some("Title"))
+        .map(|entity| entity.id)
+        .ok_or("title")?;
+    if let Some(text) = target
+        .entities
+        .get_mut(&title)
+        .and_then(|entity| entity.authored.text.as_mut())
+    {
+        "A longer styled title".clone_into(&mut text.content);
+    }
+    let edit =
+        plan_nodes(&target, &after, &reread.correspondence, &options).map_err(|e| error(&e))?;
+    host.run("styles-edit.json", &edit.steps, Some(&file), &file)?;
+    let finished = node_snapshot(&host.run("styles-final.json", &get(), Some(&file), &file)?);
+    let final_import = import_nodes(&finished, &reread.correspondence).map_err(|e| error(&e))?;
+    let noop = plan_nodes(&target, &finished, &final_import.correspondence, &options)
+        .map_err(|e| error(&e))?;
+    let edit_ok = final_import.document == target && noop.steps.is_empty();
+    Ok(json!({
+        "styled": styled,
+        "edit_steps": edit.steps.len(),
+        "edit_ok": edit_ok,
+        "passed": styled && edit_ok,
     }))
 }
 
