@@ -10,9 +10,9 @@ use nuif_adapter::{
     CorrespondenceTarget, FidelityEntry, HostAdapterReport, HostCorrespondenceRecord, HostDirection,
 };
 use nuif_core::{
-    Align, Color, ColorSpace, Document, Edges, Entity, EntityId, EntityKind, Fidelity,
+    Align, Color, ColorSpace, CornerRadii, Document, Edges, Entity, EntityId, EntityKind, Fidelity,
     FlowDirection, LayoutFamily, OpaqueEncoding, OpaquePayload, Point, Severity, ShapeKind,
-    SizeIntent, UnknownKind, validate,
+    SizeIntent, Stroke, StrokeAlign, UnknownKind, validate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -221,18 +221,6 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
         }
     };
     flag(
-        "opacity",
-        node.get("opacity")
-            .and_then(Value::as_f64)
-            .is_some_and(|value| value.to_bits() != 1.0_f64.to_bits()),
-        "node opacity is outside profile 0",
-    );
-    flag(
-        "visible",
-        node.get("visible").and_then(Value::as_bool) == Some(false),
-        "hidden layers are outside profile 0",
-    );
-    flag(
         "rotation",
         node.get("rotation")
             .and_then(Value::as_f64)
@@ -240,17 +228,11 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
         "rotation is outside profile 0",
     );
     flag(
-        "cornerRadius",
-        node.get("cornerRadius")
-            .is_some_and(|value| value.as_f64() != Some(0.0)),
-        "corner radius is outside profile 0",
-    );
-    flag(
-        "strokes",
-        node.get("strokes")
-            .and_then(Value::as_array)
-            .is_some_and(|strokes| !strokes.is_empty()),
-        "strokes are outside profile 0",
+        "cornerSmoothing",
+        node.get("cornerSmoothing")
+            .and_then(Value::as_f64)
+            .is_some_and(|value| value != 0.0),
+        "corner smoothing is outside RFC 0016",
     );
     flag(
         "effects",
@@ -258,11 +240,6 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
             .and_then(Value::as_array)
             .is_some_and(|effects| !effects.is_empty()),
         "effects are outside profile 0",
-    );
-    flag(
-        "clip",
-        node.get("clip").and_then(Value::as_bool) == Some(true),
-        "content clipping is outside profile 0",
     );
     flag(
         "blend",
@@ -336,6 +313,81 @@ fn opaque_payload(node: &Value) -> Value {
         }
     }
     payload
+}
+
+fn corner_radius(node: &Value) -> Result<CornerRadii, String> {
+    match node.get("cornerRadius") {
+        None | Some(Value::Null) => Ok(CornerRadii::default()),
+        Some(Value::Number(radius)) => radius
+            .as_f64()
+            .map(CornerRadii::uniform)
+            .ok_or_else(|| "corner radius is malformed".to_owned()),
+        Some(Value::Array(radii)) => {
+            match radii.iter().map(Value::as_f64).collect::<Option<Vec<_>>>() {
+                Some(values) if values.len() == 4 => Ok(CornerRadii {
+                    top_left: values[0],
+                    top_right: values[1],
+                    bottom_right: values[2],
+                    bottom_left: values[3],
+                }),
+                _ => Err("corner radii must be four numbers".to_owned()),
+            }
+        }
+        Some(_) => Err("corner radius is malformed".to_owned()),
+    }
+}
+
+fn stroke(node: &Value) -> Result<Option<Stroke>, String> {
+    let strokes = node.get("strokes").and_then(Value::as_array);
+    let Some(strokes) = strokes.filter(|strokes| !strokes.is_empty()) else {
+        return Ok(None);
+    };
+    for key in [
+        "strokeSides",
+        "strokeTopWeight",
+        "strokeRightWeight",
+        "strokeBottomWeight",
+        "strokeLeftWeight",
+        "dashes",
+        "widthProfile",
+        "brush",
+    ] {
+        if node
+            .get(key)
+            .is_some_and(|value| !value.is_null() && value != &json!([]))
+        {
+            return Err(format!("{key} is outside RFC 0016"));
+        }
+    }
+    let [paint] = strokes.as_slice() else {
+        return Err("multiple strokes are outside RFC 0016".to_owned());
+    };
+    let object = paint.as_object().ok_or("stroke is not an object")?;
+    if object.get("type").and_then(Value::as_str) != Some("solid")
+        || object.keys().any(|key| key != "type" && key != "color")
+    {
+        return Err("only one plain solid stroke is in RFC 0016".to_owned());
+    }
+    let color = object
+        .get("color")
+        .and_then(Value::as_str)
+        .and_then(hex_color)
+        .ok_or("stroke colour is malformed")?;
+    let width = node
+        .get("strokeWeight")
+        .and_then(Value::as_f64)
+        .ok_or("stroke weight is missing")?;
+    let align = match node.get("strokeAlign").and_then(Value::as_str) {
+        Some("inside") => StrokeAlign::Inside,
+        Some("center") => StrokeAlign::Center,
+        Some("outside") => StrokeAlign::Outside,
+        _ => return Err("stroke alignment is missing or unknown".to_owned()),
+    };
+    Ok(Some(Stroke {
+        color,
+        width,
+        align,
+    }))
 }
 
 fn fill(node: &Value) -> Result<Option<Color>, String> {
@@ -560,6 +612,35 @@ pub fn import_nodes(
                     status: Fidelity::Unsupported { reason },
                 }),
             }
+            let visual = &mut entity.authored.visual;
+            visual.visible = node.get("visible").and_then(Value::as_bool) != Some(false);
+            if let Some(opacity) = node.get("opacity").and_then(Value::as_f64) {
+                visual.opacity = opacity;
+            }
+            visual.clip_content = node.get("clip").and_then(Value::as_bool) == Some(true);
+            match corner_radius(node) {
+                Ok(radii) if radii.is_zero() || kind != "ELLIPSE" => visual.corner_radius = radii,
+                Ok(_) => fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: pointer("cornerRadius"),
+                    status: Fidelity::Unsupported {
+                        reason: "corner radii on ellipses are outside RFC 0016".to_owned(),
+                    },
+                }),
+                Err(reason) => fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: pointer("cornerRadius"),
+                    status: Fidelity::Unsupported { reason },
+                }),
+            }
+            match stroke(node) {
+                Ok(value) => visual.stroke = value,
+                Err(reason) => fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: pointer("strokes"),
+                    status: Fidelity::Unsupported { reason },
+                }),
+            }
             for (property, reason) in unsupported_properties(node) {
                 fidelity.push(FidelityEntry {
                     target: CorrespondenceTarget::Entity { id },
@@ -567,7 +648,7 @@ pub fn import_nodes(
                     status: Fidelity::Unsupported { reason },
                 });
             }
-            for property in ["name", "size", "position", "layout", "fills"] {
+            for property in ["name", "size", "position", "layout", "fills", "visual"] {
                 fidelity.push(FidelityEntry {
                     target: CorrespondenceTarget::Entity { id },
                     pointer: pointer(property),
@@ -599,6 +680,7 @@ pub fn import_nodes(
             .used
             .insert(OPAQUE_NAMESPACE.to_owned());
     }
+    document.normalize_schema_version();
     let errors: Vec<String> = validate(&document)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == Severity::Error)
@@ -718,6 +800,52 @@ fn entity_params(
         }
     };
     params.insert("fills".to_owned(), fills);
+    let visual = &entity.authored.visual;
+    if visual.rotation != 0.0 {
+        return Err(AdapterError::UnsupportedDocument(format!(
+            "{pointer}: rotation is not mapped by {NODES_PROFILE_NAME}"
+        )));
+    }
+    params.insert("visible".to_owned(), json!(visual.visible));
+    params.insert("opacity".to_owned(), json!(visual.opacity));
+    let radii = visual.corner_radius;
+    if !matches!(entity.kind, EntityKind::Shape(ShapeKind::Ellipse)) {
+        params.insert(
+            "cornerRadius".to_owned(),
+            json!([
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left
+            ]),
+        );
+    }
+    match &visual.stroke {
+        None => {
+            params.insert("strokes".to_owned(), json!([]));
+        }
+        Some(stroke) => {
+            let color =
+                color_hex(&stroke.color).ok_or_else(|| AdapterError::UnrepresentableValue {
+                    pointer: format!("{pointer}/stroke"),
+                })?;
+            params.insert("strokes".to_owned(), json!([color]));
+            params.insert("strokeWeight".to_owned(), json!(stroke.width));
+            let align = match stroke.align {
+                StrokeAlign::Inside => "inside",
+                StrokeAlign::Center => "center",
+                StrokeAlign::Outside => "outside",
+            };
+            params.insert("strokeAlign".to_owned(), json!(align));
+        }
+    }
+    if entity.kind == EntityKind::Container {
+        params.insert("clip".to_owned(), json!(visual.clip_content));
+    } else if visual.clip_content {
+        return Err(AdapterError::UnsupportedDocument(format!(
+            "{pointer}: content clipping applies to frames in {NODES_PROFILE_NAME}"
+        )));
+    }
     if !in_flow {
         params.insert("x".to_owned(), json!(entity.authored.position.x));
         params.insert("y".to_owned(), json!(entity.authored.position.y));
@@ -1013,8 +1141,18 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     };
     for (key, value) in params {
         match key.as_str() {
-            "name" | "width" | "height" | "x" | "y" => {
+            "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
+            | "strokeWeight" | "strokeAlign" | "clip" => {
                 object.insert(key.clone(), value.clone());
+            }
+            "strokes" => {
+                let strokes: Vec<Value> = value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|color| json!({"type": "solid", "color": color}))
+                    .collect();
+                object.insert("strokes".to_owned(), Value::Array(strokes));
             }
             "sizingH" | "sizingV" => {
                 let axis = if key == "sizingH" {

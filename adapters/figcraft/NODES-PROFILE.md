@@ -25,6 +25,8 @@ re-imports refresh the same layers in place.
 | sizing `fixed`, `hug`, `fill` | `Fixed(length)`, `Auto`, `Fill` |
 | `x`, `y` of root layers and children of non-auto-layout frames | authored position |
 | one plain solid fill `#RRGGBB(AA)` | `fill` (8-bit channels, exact in `f32`) |
+| `visible`, `opacity`, `cornerRadius` (number or four values), `clip` (frames) | `visual.visible`, `visual.opacity`, `visual.corner_radius`, `visual.clip_content` (RFC 0016) |
+| one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
 | any other layer type (text, instance, component, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
 
 An opaque layer's payload is its node JSON without its id, `pluginData` and
@@ -46,12 +48,13 @@ replaces the placeholder ids of created layers with host ids.
 
 ## Unsupported and refused
 
-Reported `unsupported` and retained in the host: node opacity, hidden layers,
-rotation, corner radius, strokes, effects, content clipping, blend modes, size
-limits, grid or wrapping auto layout, main-axis distribution, baseline
+Reported `unsupported` and retained in the host: rotation (FigCraft rotates
+about the layer origin, NUIF about the box centre; the conversion is not
+bit-exact), corner smoothing, per-side, dashed, multiple or non-solid strokes,
+corner radii on ellipses, effects, blend modes, size limits, grid or wrapping auto layout, main-axis distribution, baseline
 alignment, absolute children of auto layout, and fills other than one plain
 solid paint. Plans refuse changes to opaque layers (including renames), kind
-changes, moving a layer to the page, sizing without a FigCraft form for the
+changes, non-zero rotation, content clipping on non-frames, moving a layer to the page, sizing without a FigCraft form for the
 layer (for example `Auto` on a rectangle), stretch alignment, colours that are
 not 8-bit exact, and layers absent from the document unless `retain_unmanaged`
 leaves them or `allow_deletions` deletes them. Every plan is applied to a
@@ -88,6 +91,6 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 
 ## Not covered
 
-Text, components and instances, vector geometry, strokes, effects, corner
-radius, opacity and variable bindings on layers need the visual-property,
-text-font and component RFCs before they can map to neutral semantics.
+Text, components and instances, vector geometry, effects, rotation and
+variable bindings on layers need the text-font and component RFCs or further
+visual work before they can map to neutral semantics.

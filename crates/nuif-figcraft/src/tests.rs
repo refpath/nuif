@@ -660,13 +660,22 @@ fn captured_layer_tree_imports_with_independent_expected_values() {
         .filter(|entry| matches!(entry.status, Fidelity::Unsupported { .. }))
         .map(|entry| entry.pointer.rsplit('/').next().unwrap())
         .collect();
+    assert_eq!(unsupported, BTreeSet::from(["absolute"]));
+    assert!(card.authored.visual.clip_content);
+    let badge = entity_named(document, "Badge");
+    assert_eq!(badge.authored.visual.opacity, 0.5);
     assert_eq!(
-        unsupported,
-        BTreeSet::from(["absolute", "clip", "cornerRadius", "opacity"])
+        badge.authored.visual.corner_radius,
+        nuif_core::CornerRadii::uniform(4.0)
     );
+    assert_eq!(document.schema_version, 3);
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks identity, updates, creation, reordering and visual edits"
+)]
 fn layer_plans_write_identity_update_create_and_reorder() {
     use nuif_core::{EntityKind, ShapeKind, SizeIntent};
     let snapshot = node_fixture();
@@ -749,6 +758,35 @@ fn layer_plans_write_identity_update_create_and_reorder() {
             .count(),
         1
     );
+
+    let mut stroked = document.clone();
+    let visual = &mut stroked.entities.get_mut(&bar).unwrap().authored.visual;
+    visual.stroke = Some(nuif_core::Stroke {
+        color: nuif_core::Color {
+            space: nuif_core::ColorSpace::Srgb,
+            red: 1.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+        },
+        width: 2.0,
+        align: nuif_core::StrokeAlign::Center,
+    });
+    visual.visible = false;
+    stroked.normalize_schema_version();
+    let plan = plan_nodes(
+        &stroked,
+        &after,
+        &reread.correspondence,
+        &HostOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    let params = &plan.steps[0].params;
+    assert_eq!(params["strokes"], json!(["#FF0000"]));
+    assert_eq!(params["strokeWeight"], json!(2.0));
+    assert_eq!(params["strokeAlign"], json!("center"));
+    assert_eq!(params["visible"], json!(false));
 }
 
 fn renumber(node: &mut Value, next: &mut u64) {
