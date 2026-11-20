@@ -34,9 +34,10 @@ semantic change.
    `Unknown` kind, is refused with a diagnostic when its version is newer than
    supported (spec 08). Silent loss is never permitted.
 2. **Additive evolution.** A new envelope version may add fields only with an
-   empty default that is omitted from canonical encodings when empty. A
-   document that uses no field introduced after version *n* has the same
-   canonical bytes as a version-*n* document.
+   empty default that is omitted from canonical encodings when empty, or make
+   a previously required field optional when every earlier document keeps its
+   encoding. A document that uses no field introduced after version *n* has
+   the same canonical bytes as a version-*n* document.
 3. **Minimum version.** The envelope version of a valid document equals the
    lowest version whose features the document uses
    (`required_schema_version`). A lower version is refused as
@@ -52,8 +53,10 @@ semantic change.
    additive, so no migration function exists yet.
 
 Version 2 introduces `token_collections` and `token_mode_selections`
-(RFC 0015). `MAX_DOCUMENT_SCHEMA_VERSION` is 2; entity and asset records stay
-at version 1.
+(RFC 0015), version 3 entity visual properties (RFC 0016), version 4 linked
+fonts and text style (RFC 0017) and version 5 component definitions, bindings
+and instance state (RFC 0018). `MAX_DOCUMENT_SCHEMA_VERSION` is 5; entity and
+asset records stay at version 1.
 
 ## Compatibility
 
@@ -74,8 +77,10 @@ accounting, so oversized collections are refused before validation work.
   `schema_version` 1.
 - A transaction adding a token collection yields version 2; its inverse
   restores the exact canonical text and deterministic CBOR bytes.
-- Version 2 without version-2 content, version 1 with collections and
-  version 3 are each refused with the codes above.
+- Version 2 without version-2 content and version 1 with collections are
+  refused with the codes above, as is a version above the supported maximum.
+- Each later version has the same byte-exact inverse check in its RFC's
+  conformance tests.
 
 ## Alternatives rejected
 
