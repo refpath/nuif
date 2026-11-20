@@ -48,7 +48,8 @@ pub const CREATED_DIMENSION_SCOPES: &[&str] = &["CORNER_RADIUS", "WIDTH_HEIGHT",
 mod plan;
 
 pub use plan::{
-    CommandStep, VariablesPlan, bind_results, plan_variables, plan_variables_with, simulate_plan,
+    CommandStep, VariablesPlan, bind_results, is_library_id, plan_variables, plan_variables_with,
+    simulate_plan,
 };
 
 const PLAN_COLLECTION_PREFIX: &str = "nuif-plan:collection:";

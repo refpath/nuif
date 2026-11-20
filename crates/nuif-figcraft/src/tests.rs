@@ -540,3 +540,65 @@ fn link_only_plans_never_create_variables() {
             .any(|step| step.command == "variable.create")
     );
 }
+
+#[test]
+fn library_copies_are_read_only() {
+    assert!(is_library_id("781ddc0c34f6d1f0:VariableID:4:13"));
+    assert!(!is_library_id("VariableID:4:13"));
+    assert!(!is_library_id("nuif-plan:variable:1"));
+
+    let host = parse_snapshot(FIXTURE.as_bytes()).unwrap();
+    let imported = import_snapshot(&host, &VariablesCorrespondence::default()).unwrap();
+    let (document, bound) = (imported.document, imported.correspondence);
+    let prefix = |id: &str| format!("0123456789abcdef:{id}");
+    let mut library = host.clone();
+    for collection in &mut library.collections {
+        collection.id = prefix(&collection.id);
+        for mode in &mut collection.modes {
+            mode.id = prefix(&mode.id);
+        }
+    }
+    for variable in &mut library.variables {
+        variable.id = prefix(&variable.id);
+        variable.collection = prefix(&variable.collection);
+        let values = std::mem::take(&mut variable.values);
+        for (mode, mut value) in values {
+            if value["type"] == "alias" {
+                value["value"] = json!(prefix(value["value"].as_str().unwrap()));
+            }
+            variable.values.insert(prefix(&mode), value);
+        }
+    }
+    let prefix_map = |map: &BTreeMap<String, EntityId>| {
+        map.iter()
+            .map(|(id, nuif)| (prefix(id), *nuif))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let linked = VariablesCorrespondence {
+        document: bound.document,
+        collections: prefix_map(&bound.collections),
+        modes: prefix_map(&bound.modes),
+        variables: prefix_map(&bound.variables),
+    };
+    let retained_noop = HostOptions {
+        retain_unmanaged: true,
+        ..HostOptions::default()
+    };
+    assert_eq!(
+        plan_variables_with(&document, &library, &linked, &retained_noop)
+            .unwrap()
+            .steps,
+        []
+    );
+
+    let mut edited = document.clone();
+    let leading = token_named(&edited, "leading").id;
+    edited.tokens.get_mut(&leading).unwrap().value = PropertyValue::Real(2.0);
+    let retained = HostOptions {
+        retain_unmanaged: true,
+        ..HostOptions::default()
+    };
+    let refused = plan_variables_with(&edited, &library, &linked, &retained);
+    let message = format!("{refused:?}");
+    assert!(message.contains("library copy"), "{message}");
+}

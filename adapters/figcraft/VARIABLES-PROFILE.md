@@ -85,7 +85,11 @@ types, values that do not match the variable type, and aliases to such
 variables. Descriptions are reported unsupported and retained in the host.
 Plans refuse documents with entities, mode selections or flat tokens, type
 changes, unrepresentable values, and host objects absent from the document
-unless `retain_unmanaged` or `allow_deletions` is set.
+unless `retain_unmanaged` or `allow_deletions` is set. Collections and
+variables copied from a library (ids `<library>:VariableID:…`) are read-only in
+the consuming file: a plan that would change one is refused and names it;
+plan against the library's own file, publish it, and accept the update in the
+consuming files (`library.publish`, `library.acceptUpdates`).
 
 ## Command line
 
@@ -119,7 +123,8 @@ duplicate host ids and variables naming missing collections are refused.
   unchanged document; a host edit synchronizing to one CSS span edit;
   linking by `codeSyntax` and name; retained, refused and deleted unmanaged
   data; collection rename and mode rename, addition and reordering;
-  resolved-value and link-only plans; refusals and hostile snapshots.
+  resolved-value and link-only plans; refused library-copy writes; refusals
+  and hostile snapshots.
 - `figcraft-variables-trial` applies plans with the real `figcraft-cli run` in
   four scenarios: create with hash equality and an empty no-op plan; a host
   edit synchronized to one CSS edit; a host-created variable inserted into the

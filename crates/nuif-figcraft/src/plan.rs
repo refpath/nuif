@@ -526,6 +526,11 @@ pub fn plan_variables_with(
         }
     }
 
+    if let Some(id) = steps.iter().find_map(library_target) {
+        return Err(AdapterError::UnsupportedHostChange(format!(
+            "{id} is a library copy and read-only in this file; plan against the library's own file and accept the update"
+        )));
+    }
     let simulated = simulate(snapshot, &steps, &created, &created_modes)?;
     let reimported = import_snapshot_with(&simulated, &planned, options)?;
     if options.resolved_values || options.skip_unlinked {
@@ -552,6 +557,28 @@ pub fn plan_variables_with(
         created,
         created_modes,
         report,
+    })
+}
+
+/// Whether a host id names a library copy. `FigCraft` prefixes the ids of
+/// collections and variables copied from a library with the library id
+/// (`<library>:VariableID:4:13`); local ids start with `VariableCollectionId:`
+/// or `VariableID:`.
+#[must_use]
+pub fn is_library_id(id: &str) -> bool {
+    !(id.starts_with("VariableCollectionId:")
+        || id.starts_with("VariableID:")
+        || id.starts_with("nuif-plan:"))
+        && (id.contains(":VariableCollectionId:") || id.contains(":VariableID:"))
+}
+
+fn library_target(step: &CommandStep) -> Option<String> {
+    ["collection", "variable"].into_iter().find_map(|key| {
+        step.params
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|id| is_library_id(id))
+            .map(str::to_owned)
     })
 }
 
