@@ -316,6 +316,9 @@ fn property_entity(operation: &Operation) -> Option<EntityId> {
         | Operation::SetUnknownPayload { entity, .. } => Some(*entity),
         Operation::SetToken { .. }
         | Operation::RemoveToken { .. }
+        | Operation::SetTokenCollection { .. }
+        | Operation::RemoveTokenCollection { .. }
+        | Operation::SetTokenModeSelection { .. }
         | Operation::SetExtensionDeclarations { .. }
         | Operation::Insert { .. }
         | Operation::Remove { .. }

@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+mod tokens;
+pub use tokens::*;
+
+/// Schema version of entity and asset records, and of document envelopes
+/// that need no later feature (RFC 0014).
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 /// Resource limits for the executable profile-0 model.
@@ -227,6 +232,12 @@ pub struct Document {
     pub extension_declarations: ExtensionDeclarations,
     #[serde(default)]
     pub extensions: Extensions,
+    /// Typed token collections with ordered modes (RFC 0015, schema version 2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub token_collections: BTreeMap<EntityId, TokenCollection>,
+    /// Entity → collection → selected mode (RFC 0015, schema version 2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub token_mode_selections: BTreeMap<EntityId, BTreeMap<EntityId, EntityId>>,
 }
 
 impl Document {
@@ -242,6 +253,8 @@ impl Document {
             assets: BTreeMap::new(),
             extension_declarations: ExtensionDeclarations::default(),
             extensions: Extensions::default(),
+            token_collections: BTreeMap::new(),
+            token_mode_selections: BTreeMap::new(),
         }
     }
 
@@ -1328,6 +1341,7 @@ pub fn resource_usage(document: &Document) -> Result<ResourceUsage, ResourceLimi
         add_string(&mut usage, &token.name, limits)?;
         inspect_property_value(&mut usage, &token.value, limits)?;
     }
+    account_token_collections(&mut usage, document, limits)?;
     inspect_assets(&mut usage, document, limits)?;
     for relation in &document.relations {
         add_string(&mut usage, &relation.kind, limits)?;
@@ -1545,17 +1559,18 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
         ));
         return diagnostics;
     }
-    if document.schema_version > CURRENT_SCHEMA_VERSION {
+    if document.schema_version > MAX_DOCUMENT_SCHEMA_VERSION {
         diagnostics.push_capped(Diagnostic::error(
                 "MODEL_DOCUMENT_VERSION_UNSUPPORTED",
                 format!(
-                    "document schema version {} is newer than supported version {CURRENT_SCHEMA_VERSION}",
+                    "document schema version {} is newer than supported version {MAX_DOCUMENT_SCHEMA_VERSION}",
                     document.schema_version
                 ),
                 None,
             ),
         );
     }
+    validate_token_collections(document, &mut diagnostics);
 
     let mut parents = BTreeMap::new();
     let mut root_set = BTreeSet::new();

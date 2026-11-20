@@ -4,7 +4,7 @@ use nuif_codec::canonical_hash;
 use nuif_core::{
     Asset, AssetId, Color, Document, Entity, EntityId, ExtensionDeclarations, Extensions,
     GridPlacement, ImagePaint, LayoutStyle, OpaquePayload, Point, PropertyValue, Relation,
-    ResourceDigest, Severity, SizeIntent, TextContent, Token, validate,
+    ResourceDigest, Severity, SizeIntent, TextContent, Token, TokenCollection, validate,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,6 +89,19 @@ pub enum Operation {
     },
     RemoveToken {
         token: EntityId,
+    },
+    /// Inserts or replaces a token collection, including modes and members (RFC 0015).
+    SetTokenCollection {
+        collection: TokenCollection,
+    },
+    RemoveTokenCollection {
+        collection: EntityId,
+    },
+    /// Selects a collection mode for an entity subtree, or clears the selection.
+    SetTokenModeSelection {
+        entity: EntityId,
+        collection: EntityId,
+        mode: Option<EntityId>,
     },
     SetExtensionDeclarations {
         value: ExtensionDeclarations,
@@ -333,6 +346,7 @@ pub fn apply_patch_with_inverse(
         });
     }
 
+    candidate.normalize_schema_version();
     let errors = validate(&candidate)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == Severity::Error)
@@ -552,6 +566,46 @@ fn apply_operation(
             .map_or(Operation::RemoveToken { token: *token }, |previous| {
                 Operation::SetToken { token: previous }
             })),
+        Operation::SetTokenCollection { collection } => Ok(document
+            .token_collections
+            .insert(collection.id, collection.clone())
+            .map_or(
+                Operation::RemoveTokenCollection {
+                    collection: collection.id,
+                },
+                |previous| Operation::SetTokenCollection {
+                    collection: previous,
+                },
+            )),
+        Operation::RemoveTokenCollection { collection } => {
+            Ok(document.token_collections.remove(collection).map_or(
+                Operation::RemoveTokenCollection {
+                    collection: *collection,
+                },
+                |previous| Operation::SetTokenCollection {
+                    collection: previous,
+                },
+            ))
+        }
+        Operation::SetTokenModeSelection {
+            entity,
+            collection,
+            mode,
+        } => {
+            let selections = document.token_mode_selections.entry(*entity).or_default();
+            let previous = match mode {
+                Some(mode) => selections.insert(*collection, *mode),
+                None => selections.remove(collection),
+            };
+            if selections.is_empty() {
+                document.token_mode_selections.remove(entity);
+            }
+            Ok(Operation::SetTokenModeSelection {
+                entity: *entity,
+                collection: *collection,
+                mode: previous,
+            })
+        }
         Operation::SetExtensionDeclarations { value } => {
             let previous = std::mem::replace(&mut document.extension_declarations, value.clone());
             Ok(Operation::SetExtensionDeclarations { value: previous })

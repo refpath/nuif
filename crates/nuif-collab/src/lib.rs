@@ -619,6 +619,9 @@ pub(crate) fn register_key(operation: &Operation) -> Result<RegisterKey, Collabo
         | Operation::SetAsset { .. }
         | Operation::RemoveAsset { .. }
         | Operation::BindAssetResource { .. }
+        | Operation::SetTokenCollection { .. }
+        | Operation::RemoveTokenCollection { .. }
+        | Operation::SetTokenModeSelection { .. }
         | Operation::RestoreSubtree { .. } => {
             return Err(CollaborationError::UnsupportedOperation {
                 operation: operation_name(operation),
@@ -657,6 +660,9 @@ fn operation_name(operation: &Operation) -> &'static str {
         Operation::BindAssetResource { .. } => "bind_asset_resource",
         Operation::SetToken { .. } => "set_token",
         Operation::RemoveToken { .. } => "remove_token",
+        Operation::SetTokenCollection { .. } => "set_token_collection",
+        Operation::RemoveTokenCollection { .. } => "remove_token_collection",
+        Operation::SetTokenModeSelection { .. } => "set_token_mode_selection",
         Operation::SetExtensionDeclarations { .. } => "set_extension_declarations",
         Operation::SetValue { .. } => "set_value",
         Operation::RemoveValue { .. } => "remove_value",

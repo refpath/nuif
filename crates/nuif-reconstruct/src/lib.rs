@@ -812,6 +812,9 @@ fn validate_proposed_operation(
             }
         }
         Operation::SetExtensionDeclarations { .. }
+        | Operation::SetTokenCollection { .. }
+        | Operation::RemoveTokenCollection { .. }
+        | Operation::SetTokenModeSelection { .. }
         | Operation::SetExtension { .. }
         | Operation::RemoveExtension { .. }
         | Operation::SetUnknownPayload { .. }
