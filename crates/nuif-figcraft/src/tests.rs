@@ -1145,3 +1145,398 @@ fn text_outside_the_plain_profile_stays_opaque() {
         assert!(imported.document.assets.is_empty(), "{key}");
     }
 }
+
+const COMPONENTS: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-components.json");
+const COMPONENTS_SAVED: &str =
+    include_str!("../../../adapters/figcraft/fixtures/nodes-components-saved.json");
+
+fn component_fixture() -> (NodeSnapshot, SavedSupplement) {
+    (
+        parse_node_snapshot(COMPONENTS.as_bytes()).unwrap(),
+        parse_saved_document(COMPONENTS_SAVED.as_bytes()).unwrap(),
+    )
+}
+
+fn instance_named(document: &Document, y: f64) -> &nuif_core::Entity {
+    document
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, nuif_core::EntityKind::Instance { .. })
+                && entity.authored.position.y.to_bits() == y.to_bits()
+        })
+        .unwrap()
+}
+
+#[test]
+fn saved_documents_supply_bindings_and_sources() {
+    let (_, supplement) = component_fixture();
+    assert_eq!(
+        supplement.bindings["3"],
+        BTreeMap::from([("characters".to_owned(), "Text".to_owned())])
+    );
+    assert_eq!(
+        supplement.bindings["4"],
+        BTreeMap::from([("visible".to_owned(), "Show icon".to_owned())])
+    );
+    assert_eq!(supplement.sources["6"], "3");
+    // The same document inside a zip archive, as FigCraft saves it.
+    let mut archive = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut archive));
+        writer
+            .start_file("document.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, COMPONENTS_SAVED.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    assert_eq!(read_saved_supplement(&archive).unwrap(), supplement);
+    let other = COMPONENTS_SAVED.replace("\"version\": 1", "\"version\": 2");
+    assert!(matches!(
+        parse_saved_document(other.as_bytes()),
+        Err(AdapterError::InvalidSnapshot(_))
+    ));
+    assert!(read_saved_supplement(b"not a zip").is_err());
+}
+
+#[test]
+fn components_and_instances_import_with_independent_expected_values() {
+    use nuif_core::{
+        BindingField, EntityKind, OverrideValue, ParameterKind, ParameterValue, materialized_id,
+    };
+    let (snapshot, supplement) = component_fixture();
+    let imported =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let document = &imported.document;
+    assert_eq!(document.schema_version, 5);
+    let button = entity_named(document, "Button");
+    assert_eq!(button.kind, EntityKind::Component);
+    let definition = button.authored.component.as_ref().unwrap();
+    let parameters: Vec<(&str, &ParameterKind)> = definition
+        .parameters
+        .iter()
+        .map(|parameter| (parameter.name.as_str(), &parameter.kind))
+        .collect();
+    assert_eq!(
+        parameters,
+        [
+            ("Show icon", &ParameterKind::Boolean { default: true }),
+            (
+                "Text",
+                &ParameterKind::Text {
+                    default: "Click".to_owned()
+                }
+            ),
+        ]
+    );
+    let label = entity_named(document, "Label");
+    let icon = entity_named(document, "Icon");
+    assert_eq!(
+        label.authored.bindings,
+        BTreeMap::from([(BindingField::TextContent, "Text".to_owned())])
+    );
+    assert_eq!(
+        icon.authored.bindings,
+        BTreeMap::from([(BindingField::Visible, "Show icon".to_owned())])
+    );
+
+    let changed = instance_named(document, 0.0);
+    assert_eq!(
+        changed.kind,
+        EntityKind::Instance {
+            component: button.id
+        }
+    );
+    assert_eq!(changed.authored.position.x, 200.0);
+    let state = changed.authored.instance.as_ref().unwrap();
+    assert_eq!(
+        state.parameters,
+        BTreeMap::from([
+            ("Show icon".to_owned(), ParameterValue::Boolean(false)),
+            ("Text".to_owned(), ParameterValue::Text("Go".to_owned())),
+        ])
+    );
+    let values: Vec<&OverrideValue> = state.overrides.iter().map(|item| &item.value).collect();
+    assert_eq!(values.len(), 2);
+    assert!(matches!(
+        values[0],
+        OverrideValue::Fill(Some(color)) if color.red.to_bits() == (17.0_f32 / 255.0).to_bits()
+    ));
+    assert_eq!(values[1], &OverrideValue::Opacity(0.5));
+    assert!(state.overrides.iter().all(|item| item.path.is_empty()));
+    assert_eq!(instance_named(document, 60.0).authored.instance, None);
+
+    // With the bindings, NUIF's expansion agrees with the host's children:
+    // only the text mapping itself is approximated.
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .filter(|entry| matches!(entry.status, Fidelity::Approximated { .. }))
+            .all(|entry| entry.pointer.ends_with("/text")),
+        "{:?}",
+        imported.report.fidelity
+    );
+    let expanded = nuif_core::expand_instances(document).unwrap().document;
+    let label_copy = &expanded.entities[&materialized_id(changed.id, &[label.id])];
+    assert_eq!(label_copy.authored.text.as_ref().unwrap().content, "Go");
+    assert!(
+        !expanded.entities[&materialized_id(changed.id, &[icon.id])]
+            .authored
+            .visual
+            .visible
+    );
+}
+
+#[test]
+fn without_the_saved_file_bindings_are_reported_approximated() {
+    let (snapshot, _) = component_fixture();
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let approximated: BTreeSet<&str> = imported
+        .report
+        .fidelity
+        .iter()
+        .filter(|entry| matches!(entry.status, Fidelity::Approximated { .. }))
+        .map(|entry| entry.pointer.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(
+        approximated,
+        BTreeSet::from(["children", "componentPropertyDefinitions", "text"])
+    );
+    assert!(
+        entity_named(&imported.document, "Label")
+            .authored
+            .bindings
+            .is_empty()
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks identity, property changes, resets and creation"
+)]
+fn instance_plans_set_properties_and_create_instances() {
+    use nuif_core::{EntityKind, InstanceState, ParameterValue};
+    let (snapshot, supplement) = component_fixture();
+    let first =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let identity = plan_nodes_with(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    assert_eq!(current.document, first.document);
+    assert_eq!(
+        plan_nodes_with(
+            &current.document,
+            &host,
+            &current.correspondence,
+            &HostOptions::default(),
+            Some(&supplement)
+        )
+        .unwrap()
+        .steps,
+        []
+    );
+
+    let mut edited = current.document.clone();
+    let untouched = instance_named(&edited, 60.0).id;
+    edited
+        .entities
+        .get_mut(&untouched)
+        .unwrap()
+        .authored
+        .instance = Some(InstanceState {
+        parameters: BTreeMap::from([("Text".to_owned(), ParameterValue::Text("Hi".to_owned()))]),
+        overrides: Vec::new(),
+    });
+    let plan = plan_nodes_with(
+        &edited,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].command, "instance.setProperties");
+    assert_eq!(plan.steps[0].params["properties"], json!({"Text": "Hi"}));
+
+    // Reset the changed instance's parameters to their defaults.
+    let mut reset = current.document.clone();
+    let changed = instance_named(&reset, 0.0).id;
+    reset
+        .entities
+        .get_mut(&changed)
+        .unwrap()
+        .authored
+        .instance
+        .as_mut()
+        .unwrap()
+        .parameters
+        .clear();
+    let plan = plan_nodes_with(
+        &reset,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.steps[0].params["properties"],
+        json!({"Show icon": true, "Text": "Click"})
+    );
+
+    let mut created = current.document.clone();
+    let button = entity_named(&created, "Button").id;
+    let fresh = EntityId::new(7_070);
+    let mut instance = nuif_core::Entity::new(fresh, EntityKind::Instance { component: button });
+    instance.name = Some("Third".to_owned());
+    instance.authored.position.x = 200.0;
+    instance.authored.position.y = 120.0;
+    instance.authored.instance = Some(InstanceState {
+        parameters: BTreeMap::from([("Show icon".to_owned(), ParameterValue::Boolean(false))]),
+        overrides: Vec::new(),
+    });
+    created.entities.insert(fresh, instance);
+    created.roots.push(fresh);
+    let plan = plan_nodes_with(
+        &created,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(
+        commands,
+        ["instance.create", "node.set", "instance.setProperties"]
+    );
+    let bound = bind_node_results(&plan, &identity_node_results(&plan)).unwrap();
+    assert!(bound.nodes.values().any(|entity| *entity == fresh));
+}
+
+#[test]
+fn component_edits_outside_the_profile_are_refused() {
+    use nuif_core::{Override, OverrideValue};
+    let (snapshot, supplement) = component_fixture();
+    let current =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let refused = |document: &Document| {
+        plan_nodes_with(
+            document,
+            &snapshot,
+            &current.correspondence,
+            &HostOptions::default(),
+            Some(&supplement),
+        )
+        .unwrap_err()
+    };
+    let mut overridden = current.document.clone();
+    let changed = instance_named(&overridden, 0.0).id;
+    overridden
+        .entities
+        .get_mut(&changed)
+        .unwrap()
+        .authored
+        .instance
+        .as_mut()
+        .unwrap()
+        .overrides
+        .push(Override {
+            path: Vec::new(),
+            value: OverrideValue::Visible(false),
+        });
+    assert!(format!("{}", refused(&overridden)).contains("overrides"));
+
+    let mut redefined = current.document.clone();
+    let button = entity_named(&redefined, "Button").id;
+    redefined
+        .entities
+        .get_mut(&button)
+        .unwrap()
+        .authored
+        .component
+        .as_mut()
+        .unwrap()
+        .parameters
+        .pop();
+    let label = entity_named(&redefined, "Label").id;
+    redefined
+        .entities
+        .get_mut(&label)
+        .unwrap()
+        .authored
+        .bindings
+        .clear();
+    assert!(format!("{}", refused(&redefined)).contains("read-only"));
+
+    let mut grown = current.document.clone();
+    let extra = EntityId::new(8_080);
+    let mut entity = nuif_core::Entity::new(
+        extra,
+        nuif_core::EntityKind::Shape(nuif_core::ShapeKind::Rectangle),
+    );
+    entity.authored.width = nuif_core::SizeIntent::Fixed(4.0);
+    entity.authored.height = nuif_core::SizeIntent::Fixed(4.0);
+    grown.entities.insert(extra, entity);
+    grown
+        .entities
+        .get_mut(&button)
+        .unwrap()
+        .children
+        .push(extra);
+    assert!(format!("{}", refused(&grown)).contains("inside components"));
+}
+
+#[test]
+fn unsupported_components_and_their_instances_stay_opaque() {
+    let mut snapshot = parse_node_snapshot(COMPONENTS.as_bytes()).unwrap();
+    snapshot.roots[0]["componentPropertyDefinitions"]["Badge"] =
+        json!({"type": "instanceSwap", "default": 99});
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    assert!(
+        imported
+            .document
+            .entities
+            .values()
+            .all(|entity| matches!(entity.kind, nuif_core::EntityKind::Unknown(_)))
+    );
+    // An instance whose override group is outside the profile stays opaque
+    // while its component maps.
+    let mut snapshot = parse_node_snapshot(COMPONENTS.as_bytes()).unwrap();
+    snapshot.roots[1]["overrides"] = json!(["effects"]);
+    let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    let kinds: Vec<&str> = imported
+        .document
+        .entities
+        .values()
+        .map(|entity| match &entity.kind {
+            nuif_core::EntityKind::Unknown(unknown) => unknown.kind.as_str(),
+            nuif_core::EntityKind::Instance { .. } => "mapped instance",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds.iter().filter(|kind| **kind == "instance").count(), 1);
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|kind| **kind == "mapped instance")
+            .count(),
+        1
+    );
+}

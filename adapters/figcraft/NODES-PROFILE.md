@@ -28,7 +28,9 @@ re-imports refresh the same layers in place.
 | `visible`, `opacity`, `cornerRadius` (number or four values), `clip` (frames) | `visual.visible`, `visual.opacity`, `visual.corner_radius`, `visual.clip_content` (RFC 0016) |
 | one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
 | plain single-style `TEXT` (see below) | `Text` with a linked face (RFC 0017), `approximated` |
-| any other layer type (rich or styled text, instance, component, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+| standalone `COMPONENT` with boolean and text properties (see below) | `Component` with a definition (RFC 0018) |
+| `INSTANCE` of a mapped component | `Instance` with parameter values and overrides |
+| any other layer type (rich or styled text, component set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
 
 ## Text
 
@@ -63,6 +65,39 @@ alignment, auto-resize mode and fill, create text with `node.create {type:
 name, logical (`start`/`end`) alignment, ascent-top leading or unsnapped line
 pitches, sizing that contradicts the auto-resize mode, a text box fill, and
 corner radii or strokes on text.
+
+## Components and instances
+
+A `COMPONENT` maps when it is not in a component set, is reachable through
+frames, is not inside another component and has only boolean and text
+properties; its `componentPropertyDefinitions` become parameters and its
+layers its definition tree. `node.get` does not report which layer a property
+drives, so bindings are read from the saved file
+(`read_saved_supplement`, `--saved file.figcraft`): its `document.json`
+(`format: "figcraft"`, `version: 1`, bounded to 64 MiB) records `prop_refs`
+(`characters` → text content, `visible` → visibility). Without it the
+component is reported `approximated` at `componentPropertyDefinitions`.
+
+An `INSTANCE` of a mapped component becomes an `Instance`: its non-default
+`componentProperties` are parameter values; its `overrides` groups and those
+of its children (matched to the main component's layers by order and type)
+become overrides: `fills` (text colour for text), `characters` and
+`textStyle` (the whole text), `visible`, `opacity`, `corners`, `strokes`,
+`size` (children), and `padding`/`gap`/`alignment` (layout). Instance
+`position`, `size` and `name` are its own placement. Other groups, overrides
+inside nested instances or opaque layers, and children that do not match
+keep the instance opaque. Instance children are not imported: NUIF expands
+the instance, and the import compares that expansion with the host's
+children, reporting differences `approximated` at `children`.
+
+Plans set changed instance properties with `instance.setProperties`
+(removed values return to their defaults), move and resize instances with
+`node.set`, and create instances with `instance.create`, `node.set` (identity
+and placement) and `instance.setProperties`. They refuse changes to
+definitions and bindings, instance overrides, component swaps, overrides on
+new instances, structure changes inside components and deleting components.
+Component sets, instance-swap, variant and slot properties are not mapped
+yet.
 
 ## Opaque layers
 
@@ -127,6 +162,16 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   letter spacing, centre alignment, colour) with a new wrapping caption, each
   followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
   passed on 2026-11-20.
+- Component tests: the captured component and instances import with
+  independent expected values and bindings from a reduced saved document
+  (also read from a zip archive; other versions are refused); without it the
+  bindings are reported; property changes, resets and instance creation
+  plan the expected commands; definition, override and structure edits are
+  refused; unsupported components and instances stay opaque. The native
+  trial builds a component with bound properties and two instances, imports
+  it with the saved file (expansion equal to the host's children), writes
+  identity, changes an instance property and creates an instance, then
+  re-reads equal with an empty plan.
 - Text tests: the captured label imports with independent expected values;
   edits emit exactly the changed keys; creation; each plan refusal; seven
   out-of-profile text shapes stay opaque; the edit bookkeeping is ignored.
@@ -134,8 +179,8 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-components and instances; vector geometry, effects, rotation and variable
-bindings on layers need the component RFC or further visual and text work
-before they can map to neutral semantics. Linked faces have no glyph bytes,
+component sets, instance-swap and slot properties, instance override and
+definition plans; vector geometry, effects, rotation and variable bindings on
+layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.

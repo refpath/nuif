@@ -8,8 +8,8 @@ use super::{CliError, load_document, print_json, read_input, write_document, wri
 use nuif_css_tokens::{CssSource, CssTokenProfile, RetainedSources};
 use nuif_figcraft::{
     HostOptions, NodeCorrespondence, NodePlan, VariablesCorrespondence, VariablesPlan,
-    VariablesSnapshot, bind_node_results, bind_results, import_nodes, import_snapshot_with,
-    link_correspondence, parse_node_snapshot, parse_snapshot, plan_nodes, plan_variables_with,
+    VariablesSnapshot, bind_node_results, bind_results, import_nodes_with, import_snapshot_with,
+    link_correspondence, parse_node_snapshot, parse_snapshot, plan_nodes_with, plan_variables_with,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -81,6 +81,18 @@ impl Flags {
         }
         Ok(())
     }
+}
+
+/// Component bindings from `--saved file.figcraft`, when given.
+fn read_saved(flags: &Flags) -> Result<Option<nuif_figcraft::SavedSupplement>, CliError> {
+    flags
+        .optional("saved")
+        .map(|path| {
+            let bytes = super::read_input_with_limit(path, nuif_figcraft::MAX_SAVED_ARCHIVE_BYTES)?;
+            nuif_figcraft::read_saved_supplement(&bytes)
+                .map_err(|error| adapter("FIGCRAFT_SAVED_INVALID", &error))
+        })
+        .transpose()
 }
 
 fn read_json<T: DeserializeOwned>(path: &str, label: &str) -> Result<T, CliError> {
@@ -330,16 +342,18 @@ pub(super) fn figcraft(args: &[String]) -> Result<(), CliError> {
                     "correspondence",
                     "correspondence-out",
                     "report",
+                    "saved",
                 ],
                 false,
             )?;
+            let supplement = read_saved(&flags)?;
             let snapshot = parse_node_snapshot(&read_input(flags.required("snapshot")?)?)
                 .map_err(|error| adapter("FIGCRAFT_SNAPSHOT_INVALID", &error))?;
             let correspondence: NodeCorrespondence = flags.optional("correspondence").map_or_else(
                 || Ok(NodeCorrespondence::default()),
                 |path| read_json(path, "correspondence"),
             )?;
-            let imported = import_nodes(&snapshot, &correspondence)
+            let imported = import_nodes_with(&snapshot, &correspondence, supplement.as_ref())
                 .map_err(|error| adapter("FIGCRAFT_IMPORT_FAILED", &error))?;
             write_document(flags.required("output")?, &imported.document)?;
             if let Some(path) = flags.optional("correspondence-out") {
@@ -360,9 +374,11 @@ pub(super) fn figcraft(args: &[String]) -> Result<(), CliError> {
                     "script",
                     "plan",
                     "report",
+                    "saved",
                 ],
                 false,
             )?;
+            let supplement = read_saved(&flags)?;
             let document = load_document(flags.required("document")?)?;
             let snapshot = parse_node_snapshot(&read_input(flags.required("snapshot")?)?)
                 .map_err(|error| adapter("FIGCRAFT_SNAPSHOT_INVALID", &error))?;
@@ -370,11 +386,12 @@ pub(super) fn figcraft(args: &[String]) -> Result<(), CliError> {
                 || Ok(NodeCorrespondence::default()),
                 |path| read_json(path, "correspondence"),
             )?;
-            let plan = plan_nodes(
+            let plan = plan_nodes_with(
                 &document,
                 &snapshot,
                 &correspondence,
                 &read_options(&flags)?,
+                supplement.as_ref(),
             )
             .map_err(|error| adapter("FIGCRAFT_PLAN_FAILED", &error))?;
             write_json(flags.required("script")?, &plan.steps)?;

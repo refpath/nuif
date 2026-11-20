@@ -151,6 +151,34 @@ fn css_tokens_and_figcraft_commands_compose() {
     ]);
     assert!(layer_plan.contains("\"steps\": 6"));
 
+    // Components: the saved file must be a FigCraft archive.
+    let components = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../adapters/figcraft/fixtures/nodes-components.json"
+    );
+    let imported = ok(&[
+        "figcraft",
+        "nodes-import",
+        "--snapshot",
+        components,
+        "--output",
+        &path(dir, "components.nuif.json"),
+    ]);
+    assert!(imported.contains("\"repaired\""));
+    fs::write(dir.join("not-saved.figcraft"), b"plain text").unwrap();
+    let refused = nuif(&[
+        "figcraft",
+        "nodes-import",
+        "--snapshot",
+        components,
+        "--output",
+        &path(dir, "components.nuif.json"),
+        "--saved",
+        &path(dir, "not-saved.figcraft"),
+    ]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("FIGCRAFT_SAVED_INVALID"));
+
     let refused = nuif(&[
         "figcraft",
         "plan",

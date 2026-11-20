@@ -19,7 +19,8 @@ use nuif_css_tokens::{CssSource, CssTokenProfile, ModeScope};
 use nuif_figcraft::{
     CommandStep, HostOptions, NodeCorrespondence, NodeSnapshot, VariablesCorrespondence,
     VariablesPlan, VariablesSnapshot, bind_node_results, bind_results, import_nodes,
-    import_snapshot_with, link_correspondence, parse_snapshot, plan_nodes, plan_variables_with,
+    import_nodes_with, import_snapshot_with, link_correspondence, parse_snapshot, plan_nodes,
+    plan_nodes_with, plan_variables_with, read_saved_supplement,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -317,7 +318,9 @@ fn trial(host: &Host) -> Result<Value, String> {
         .map_err(|e| error(&e))?;
 
     let layers = layers(host)?;
+    let components = components(host)?;
     let passed = layers["passed"] == json!(true)
+        && components["passed"] == json!(true)
         && create_hash_equal
         && noop.steps.is_empty()
         && edit_ok
@@ -341,6 +344,7 @@ fn trial(host: &Host) -> Result<Value, String> {
             "noop_plan_steps": link_noop.steps.len(),
         },
         "layers": layers,
+        "components": components,
         "passed": passed,
     }))
 }
@@ -597,6 +601,211 @@ fn layers(host: &Host) -> Result<Value, String> {
         "text_ok": text_ok,
         "text_noop_steps": text_noop.steps.len(),
         "passed": identity_ok && edit_ok && duplicate_ok && addition_ok && text_ok,
+    }))
+}
+
+/// Component scenario (RFC 0018): a standalone component with bound boolean
+/// and text properties and two instances, imported with the saved file's
+/// bindings; identity writes; an instance property change and a new instance
+/// planned from NUIF; each followed by an empty plan.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the component scenario steps share host state"
+)]
+fn components(host: &Host) -> Result<Value, String> {
+    let error = |error: &dyn std::fmt::Display| error.to_string();
+    let file = host.work.join("components.figcraft");
+    let mut script = vec![
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Button", "width": 120, "height": 40, "props": {"layout": "horizontal", "gap": 4, "padding": [8, 16, 8, 16], "fills": ["#2255FF"], "sizingH": "hug", "sizingV": "hug"}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "text", "name": "Label", "parent": {"$step": 0}, "text": "Click", "props": {"fills": ["#FFFFFF"]}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "ellipse", "name": "Icon", "parent": {"$step": 0}, "width": 12, "height": 12}),
+        ),
+        command("component.create", json!({"ids": [{"$step": 0}]})),
+        command(
+            "component.addProperty",
+            json!({"id": {"$step": 0}, "name": "Show icon", "type": "boolean", "layer": {"$step": 2}, "default": true}),
+        ),
+        command(
+            "component.addProperty",
+            json!({"id": {"$step": 0}, "name": "Text", "type": "text", "layer": {"$step": 1}}),
+        ),
+        command(
+            "instance.create",
+            json!({"component": {"$step": 0}, "x": 200, "y": 0}),
+        ),
+        command(
+            "instance.setProperties",
+            json!({"ids": [{"$step": 6}], "properties": {"Show icon": false, "Text": "Go"}}),
+        ),
+        command(
+            "node.set",
+            json!({"ids": [{"$step": 6}], "fills": ["#111111"], "opacity": 0.5}),
+        ),
+        command(
+            "instance.create",
+            json!({"component": {"$step": 0}, "x": 200, "y": 60}),
+        ),
+    ];
+    let built = host.run("components-build.json", &script, None, &file)?;
+    let ids: Vec<Value> = [0, 6, 9]
+        .iter()
+        .map(|step| built[*step]["result"]["id"].clone())
+        .collect();
+    script.clear();
+    let get_all = |ids: &[Value]| -> Vec<CommandStep> {
+        ids.iter()
+            .map(|id| command("node.get", json!({"id": id})))
+            .collect()
+    };
+    let saved = || -> Result<nuif_figcraft::SavedSupplement, String> {
+        let bytes = std::fs::read(&file).map_err(|e| error(&e))?;
+        read_saved_supplement(&bytes).map_err(|e| error(&e))
+    };
+    let mismatched = |report: &nuif_adapter::HostAdapterReport| {
+        report
+            .fidelity
+            .iter()
+            .filter(|entry| entry.pointer.ends_with("/children"))
+            .count()
+    };
+    let options = HostOptions::default();
+
+    let first = host.run("components-get.json", &get_all(&ids), Some(&file), &file)?;
+    let supplement = saved()?;
+    let imported = import_nodes_with(
+        &node_snapshot(&first),
+        &NodeCorrespondence::default(),
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let bindings = imported
+        .document
+        .entities
+        .values()
+        .filter(|entity| !entity.authored.bindings.is_empty())
+        .count();
+    let import_ok = bindings == 2 && mismatched(&imported.report) == 0;
+
+    let identity = plan_nodes_with(
+        &imported.document,
+        &node_snapshot(&first),
+        &imported.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = identity.steps.clone();
+    steps.extend(get_all(&ids));
+    let applied = host.run("components-identity.json", &steps, Some(&file), &file)?;
+    let after = node_snapshot(&applied[identity.steps.len()..]);
+    let supplement = saved()?;
+    let reread = import_nodes_with(&after, &NodeCorrespondence::default(), Some(&supplement))
+        .map_err(|e| error(&e))?;
+    let identity_ok = reread.repaired.is_empty() && reread.document == imported.document;
+
+    let mut target = reread.document.clone();
+    let button = target
+        .entities
+        .values()
+        .find(|entity| entity.kind == nuif_core::EntityKind::Component)
+        .map(|entity| entity.id)
+        .ok_or("component entity")?;
+    let untouched = target
+        .entities
+        .values()
+        .find(|entity| {
+            matches!(entity.kind, nuif_core::EntityKind::Instance { .. })
+                && entity.authored.position.y.to_bits() == 60.0_f64.to_bits()
+        })
+        .map(|entity| entity.id)
+        .ok_or("plain instance")?;
+    target
+        .entities
+        .get_mut(&untouched)
+        .ok_or("plain instance")?
+        .authored
+        .instance = Some(nuif_core::InstanceState {
+        parameters: std::collections::BTreeMap::from([(
+            "Text".to_owned(),
+            nuif_core::ParameterValue::Text("Hi".to_owned()),
+        )]),
+        overrides: Vec::new(),
+    });
+    let third = nuif_core::EntityId::new(0x0007_4111);
+    let mut instance =
+        nuif_core::Entity::new(third, nuif_core::EntityKind::Instance { component: button });
+    instance.name = Some("Third".to_owned());
+    instance.authored.position = nuif_core::Point { x: 200.0, y: 120.0 };
+    instance.authored.instance = Some(nuif_core::InstanceState {
+        parameters: std::collections::BTreeMap::from([(
+            "Show icon".to_owned(),
+            nuif_core::ParameterValue::Boolean(false),
+        )]),
+        overrides: Vec::new(),
+    });
+    target.entities.insert(third, instance);
+    target.roots.push(third);
+    let edit = plan_nodes_with(
+        &target,
+        &after,
+        &reread.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let applied = host.run("components-edit.json", &edit.steps, Some(&file), &file)?;
+    let results: Vec<Option<String>> = applied.iter().map(result_id).collect();
+    let bound = bind_node_results(&edit, &results).map_err(|e| error(&e))?;
+    let third_host = bound
+        .nodes
+        .iter()
+        .find(|(_, entity)| **entity == third)
+        .map(|(host, _)| host.clone())
+        .ok_or("third instance host id")?;
+    let mut final_ids = ids.clone();
+    final_ids.push(
+        third_host
+            .parse::<u64>()
+            .map_or_else(|_| json!(third_host), |id| json!(id)),
+    );
+    let finished = host.run(
+        "components-final.json",
+        &get_all(&final_ids),
+        Some(&file),
+        &file,
+    )?;
+    let supplement = saved()?;
+    let final_import = import_nodes_with(&node_snapshot(&finished), &bound, Some(&supplement))
+        .map_err(|e| error(&e))?;
+    let noop = plan_nodes_with(
+        &target,
+        &node_snapshot(&finished),
+        &final_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let edit_ok = final_import.document == target
+        && noop.steps.is_empty()
+        && mismatched(&final_import.report) == 0;
+
+    Ok(json!({
+        "bindings": bindings,
+        "import_ok": import_ok,
+        "identity_steps": identity.steps.len(),
+        "identity_ok": identity_ok,
+        "edit_steps": edit.steps.len(),
+        "edit_ok": edit_ok,
+        "noop_steps": noop.steps.len(),
+        "passed": import_ok && identity_ok && edit_ok,
     }))
 }
 

@@ -1,0 +1,68 @@
+{
+  "format": "figcraft",
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Page 1",
+      "type": "page"
+    },
+    "10": {
+      "id": 10,
+      "name": "Icon",
+      "source": 4,
+      "type": "ellipse"
+    },
+    "2": {
+      "id": 2,
+      "name": "Button",
+      "type": "component"
+    },
+    "3": {
+      "id": 3,
+      "name": "Label",
+      "prop_refs": {
+        "characters": "Text"
+      },
+      "type": "text"
+    },
+    "4": {
+      "id": 4,
+      "name": "Icon",
+      "prop_refs": {
+        "visible": "Show icon"
+      },
+      "type": "ellipse"
+    },
+    "5": {
+      "id": 5,
+      "name": "Button",
+      "source": 2,
+      "type": "instance"
+    },
+    "6": {
+      "id": 6,
+      "name": "Label",
+      "source": 3,
+      "type": "text"
+    },
+    "7": {
+      "id": 7,
+      "name": "Icon",
+      "source": 4,
+      "type": "ellipse"
+    },
+    "8": {
+      "id": 8,
+      "name": "Button",
+      "source": 2,
+      "type": "instance"
+    },
+    "9": {
+      "id": 9,
+      "name": "Label",
+      "source": 3,
+      "type": "text"
+    }
+  },
+  "version": 1
+}

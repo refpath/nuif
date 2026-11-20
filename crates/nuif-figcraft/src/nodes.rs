@@ -5,16 +5,19 @@
 //! change. Identity lives in each layer's `pluginData["nuif.id"]`.
 
 use crate::plan::CommandStep;
+use crate::saved::SavedSupplement;
 use crate::{AdapterError, HostOptions, derived_id, host_report};
 use nuif_adapter::{
     CorrespondenceTarget, FidelityEntry, HostAdapterReport, HostCorrespondenceRecord, HostDirection,
 };
 use nuif_core::{
-    Align, Asset, AssetId, AssetKind, AssetPortability, Color, ColorSpace, CornerRadii, Document,
-    Edges, Entity, EntityId, EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName,
-    LayoutFamily, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding, OpaquePayload,
-    Point, Severity, ShapeKind, SizeIntent, Stroke, StrokeAlign, TextAlign, TextContent,
-    TextLength, TextOverflow, TextStyle, TextVerticalAlign, TextWrap, UnknownKind, validate,
+    Align, Asset, AssetId, AssetKind, AssetPortability, BindingField, Color, ColorSpace,
+    ComponentDefinition, ComponentParameter, CornerRadii, Document, Edges, Entity, EntityId,
+    EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName, InstanceState, LayoutFamily,
+    LayoutStyle, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding, OpaquePayload,
+    Override, OverrideValue, ParameterKind, ParameterValue, Point, Severity, ShapeKind, SizeIntent,
+    Stroke, StrokeAlign, TextAlign, TextContent, TextLength, TextOverflow, TextStyle,
+    TextVerticalAlign, TextWrap, UnknownKind, validate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -122,6 +125,7 @@ struct Walked<'a> {
 fn walk<'a>(
     node: &'a Value,
     parent: Option<&Value>,
+    components: &BTreeSet<String>,
     out: &mut Vec<Walked<'a>>,
 ) -> Result<(), AdapterError> {
     if out.len() >= MAX_NODES {
@@ -141,12 +145,274 @@ fn walk<'a>(
         parent: parent_id,
         in_flow,
     });
-    if supported_type(node_type(node)) {
+    let descend = supported_type(node_type(node))
+        || node_type(node) == "COMPONENT" && host_id(node).is_ok_and(|id| components.contains(&id));
+    if descend {
         for child in children(node) {
-            walk(child, Some(node), out)?;
+            walk(child, Some(node), components, out)?;
         }
     }
     Ok(())
+}
+
+/// Property definitions of a standalone component (RFC 0018), when every one
+/// is a boolean or text property.
+fn component_definition(node: &Value) -> Option<ComponentDefinition> {
+    let mut parameters = Vec::new();
+    if let Some(definitions) = node.get("componentPropertyDefinitions") {
+        for (name, definition) in definitions.as_object()? {
+            let kind = match (
+                definition.get("type").and_then(Value::as_str),
+                definition.get("default"),
+            ) {
+                (Some("boolean"), Some(Value::Bool(default))) => {
+                    ParameterKind::Boolean { default: *default }
+                }
+                (Some("text"), Some(Value::String(default))) => ParameterKind::Text {
+                    default: default.clone(),
+                },
+                _ => return None,
+            };
+            parameters.push(ComponentParameter {
+                name: name.clone(),
+                kind,
+            });
+        }
+    }
+    Some(ComponentDefinition {
+        parameters,
+        variants: Vec::new(),
+    })
+}
+
+/// Layer ids of components this profile maps: standalone (not in a set),
+/// reachable through frames, not inside another component, and with only
+/// boolean and text properties.
+fn mappable_components(roots: &[Value]) -> BTreeSet<String> {
+    fn scan(node: &Value, in_component: bool, out: &mut BTreeSet<String>) {
+        match node_type(node) {
+            "FRAME" => {
+                for child in children(node) {
+                    scan(child, in_component, out);
+                }
+            }
+            "COMPONENT" if !in_component && component_definition(node).is_some() => {
+                if let Ok(id) = host_id(node) {
+                    out.insert(id);
+                }
+                for child in children(node) {
+                    scan(child, true, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    for root in roots {
+        scan(root, false, &mut out);
+    }
+    out
+}
+
+fn main_component(node: &Value) -> Option<String> {
+    let main = node.get("mainComponent")?;
+    main.as_u64()
+        .map(|id| id.to_string())
+        .or_else(|| main.as_str().map(str::to_owned))
+}
+
+fn binding_field(field: &str) -> Option<BindingField> {
+    match field {
+        "characters" => Some(BindingField::TextContent),
+        "visible" => Some(BindingField::Visible),
+        "mainComponent" => Some(BindingField::Component),
+        _ => None,
+    }
+}
+
+/// Auto layout of a frame or component layer.
+fn layout_of(node: &Value) -> LayoutStyle {
+    let mut layout = LayoutStyle::default();
+    match layout_mode(node) {
+        "vertical" => {
+            layout.family = LayoutFamily::Stack;
+            layout.direction = FlowDirection::Column;
+        }
+        "horizontal" => {
+            layout.family = LayoutFamily::Stack;
+            layout.direction = FlowDirection::Row;
+        }
+        _ => {}
+    }
+    if layout.family == LayoutFamily::Stack {
+        layout.gap = number(node, "/layout/gap");
+        layout.padding = Edges {
+            top: number(node, "/layout/padding/0"),
+            right: number(node, "/layout/padding/1"),
+            bottom: number(node, "/layout/padding/2"),
+            left: number(node, "/layout/padding/3"),
+        };
+        layout.align = match node.pointer("/layout/crossAlign").and_then(Value::as_str) {
+            Some("center") => Align::Center,
+            Some("max") => Align::End,
+            _ => Align::Start,
+        };
+    }
+    layout
+}
+
+/// Overrides for the `overrides` groups `FigCraft` reports on one layer of
+/// an instance. `path` is empty for the instance root.
+fn group_overrides(
+    node: &Value,
+    path: &[EntityId],
+    out: &mut Vec<Override>,
+    faces: &mut Vec<FontFaceName>,
+) -> Result<(), String> {
+    let groups: Vec<&str> = node
+        .get("overrides")
+        .and_then(Value::as_array)
+        .map(|groups| groups.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let is_text = node_type(node) == "TEXT";
+    let root = path.is_empty();
+    let mut push = |value: OverrideValue| {
+        out.push(Override {
+            path: path.to_vec(),
+            value,
+        });
+    };
+    let (mut text_done, mut layout_done) = (false, false);
+    for group in groups {
+        match group {
+            "characters" | "textStyle" | "fills" if is_text => {
+                if !text_done {
+                    let (text, face) = plain_text(node)?;
+                    faces.push(face);
+                    push(OverrideValue::Text(text));
+                    text_done = true;
+                }
+            }
+            "fills" => push(OverrideValue::Fill(fill(node)?)),
+            "visible" => push(OverrideValue::Visible(
+                node.get("visible").and_then(Value::as_bool) != Some(false),
+            )),
+            "opacity" => push(OverrideValue::Opacity(
+                node.get("opacity").and_then(Value::as_f64).unwrap_or(1.0),
+            )),
+            "corners" => push(OverrideValue::CornerRadius(corner_radius(node)?)),
+            "strokes" => push(OverrideValue::Stroke(stroke(node)?)),
+            "padding" | "gap" | "alignment" => {
+                if !layout_done {
+                    push(OverrideValue::Layout(layout_of(node)));
+                    layout_done = true;
+                }
+            }
+            "size" if !root => {
+                let width = sizing(node, "horizontal", "width").ok_or("width is unknown")?;
+                let height = sizing(node, "vertical", "height").ok_or("height is unknown")?;
+                push(OverrideValue::Width(width));
+                push(OverrideValue::Height(height));
+            }
+            // The instance's own placement and name are authored on it.
+            "size" | "position" | "name" if root => {}
+            other => {
+                return Err(format!(
+                    "instance override group {other} is outside the profile"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Matches an instance's children to its main component's layers by order.
+fn match_instance_children(
+    instance: &[Value],
+    main: &[Value],
+    document: &Document,
+    ids: &BTreeMap<String, EntityId>,
+    out: &mut Vec<Override>,
+    faces: &mut Vec<FontFaceName>,
+) -> Result<(), String> {
+    if instance.len() != main.len() {
+        return Err("instance children differ from the main component".to_owned());
+    }
+    for (child, source) in instance.iter().zip(main) {
+        if node_type(child) != node_type(source) {
+            return Err("instance children differ from the main component".to_owned());
+        }
+        let definition = host_id(source)
+            .ok()
+            .and_then(|host| ids.get(&host))
+            .copied()
+            .ok_or("a main-component layer is not in the snapshot")?;
+        let has_overrides = child
+            .get("overrides")
+            .and_then(Value::as_array)
+            .is_some_and(|groups| !groups.is_empty());
+        let opaque = document
+            .entities
+            .get(&definition)
+            .is_none_or(|entity| matches!(entity.kind, EntityKind::Unknown(_)));
+        if node_type(child) == "INSTANCE" || opaque {
+            if has_overrides
+                || child.get("componentProperties") != source.get("componentProperties")
+            {
+                return Err(
+                    "overrides of nested instances and opaque layers are outside the profile"
+                        .to_owned(),
+                );
+            }
+            continue;
+        }
+        group_overrides(child, &[definition], out, faces)?;
+        match_instance_children(children(child), children(source), document, ids, out, faces)?;
+    }
+    Ok(())
+}
+
+/// Instance state of an `INSTANCE` layer of a mapped component.
+fn instance_state(
+    node: &Value,
+    main: &Value,
+    definition: &ComponentDefinition,
+    document: &Document,
+    ids: &BTreeMap<String, EntityId>,
+    faces: &mut Vec<FontFaceName>,
+) -> Result<Option<InstanceState>, String> {
+    let mut state = InstanceState::default();
+    if let Some(properties) = node.get("componentProperties").and_then(Value::as_object) {
+        for (name, value) in properties {
+            let parameter = definition
+                .parameters
+                .iter()
+                .find(|parameter| &parameter.name == name)
+                .ok_or_else(|| format!("instance property {name} is not defined"))?;
+            let value = match (&parameter.kind, value) {
+                (ParameterKind::Boolean { .. }, Value::Bool(value)) => {
+                    ParameterValue::Boolean(*value)
+                }
+                (ParameterKind::Text { .. }, Value::String(value)) => {
+                    ParameterValue::Text(value.clone())
+                }
+                _ => return Err(format!("instance property {name} has the wrong type")),
+            };
+            if value != parameter.kind.default_value() {
+                state.parameters.insert(name.clone(), value);
+            }
+        }
+    }
+    group_overrides(node, &[], &mut state.overrides, faces)?;
+    match_instance_children(
+        children(node),
+        children(main),
+        document,
+        ids,
+        &mut state.overrides,
+        faces,
+    )?;
+    Ok((state != InstanceState::default()).then_some(state))
 }
 
 fn hex_color(text: &str) -> Option<Color> {
@@ -256,7 +522,7 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
             found.push(("size limits", format!("{key} is outside profile 0")));
         }
     }
-    if node_type(node) == "FRAME" {
+    if matches!(node_type(node), "FRAME" | "COMPONENT") {
         let mode = layout_mode(node);
         if mode == "grid" {
             found.push((
@@ -743,17 +1009,32 @@ fn fill(node: &Value) -> Result<Option<Color>, String> {
 ///
 /// Rejects snapshots outside the bounded profile and documents that fail
 /// validation.
-#[expect(
-    clippy::too_many_lines,
-    reason = "identity repair and property mapping stay together so each fidelity outcome is auditable"
-)]
 pub fn import_nodes(
     snapshot: &NodeSnapshot,
     correspondence: &NodeCorrespondence,
 ) -> Result<ImportedNodes, AdapterError> {
+    import_nodes_with(snapshot, correspondence, None)
+}
+
+/// [`import_nodes`] with component bindings and instance sources from a
+/// saved file, which `node.get` does not report.
+///
+/// # Errors
+///
+/// As [`import_nodes`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "identity repair and property mapping stay together so each fidelity outcome is auditable"
+)]
+pub fn import_nodes_with(
+    snapshot: &NodeSnapshot,
+    correspondence: &NodeCorrespondence,
+    supplement: Option<&SavedSupplement>,
+) -> Result<ImportedNodes, AdapterError> {
+    let components = mappable_components(&snapshot.roots);
     let mut walked = Vec::new();
     for root in &snapshot.roots {
-        walk(root, None, &mut walked)?;
+        walk(root, None, &components, &mut walked)?;
     }
     let mut seen_hosts = BTreeSet::new();
     for item in &walked {
@@ -835,15 +1116,31 @@ pub fn import_nodes(
         let kind = node_type(node);
         let pointer = |property: &str| format!("/host/nodes/{}/{property}", item.id);
         let text = (kind == "TEXT").then(|| plain_text(node).ok()).flatten();
-        let mapped = supported_type(kind) || text.is_some();
+        let main = (kind == "INSTANCE")
+            .then(|| main_component(node))
+            .flatten()
+            .filter(|main| components.contains(main) && ids.contains_key(main));
+        let mapped = match kind {
+            "COMPONENT" => components.contains(&item.id),
+            "INSTANCE" => main.is_some(),
+            _ => supported_type(kind) || text.is_some(),
+        };
         let mut entity = if mapped {
             let entity_kind = match kind {
                 "FRAME" => EntityKind::Container,
+                "COMPONENT" => EntityKind::Component,
+                "INSTANCE" => EntityKind::Instance {
+                    component: main.as_ref().map_or(id, |main| ids[main]),
+                },
                 "RECTANGLE" => EntityKind::Shape(ShapeKind::Rectangle),
                 "TEXT" => EntityKind::Text,
                 _ => EntityKind::Shape(ShapeKind::Ellipse),
             };
-            Entity::new(id, entity_kind)
+            let mut entity = Entity::new(id, entity_kind);
+            if kind == "COMPONENT" {
+                entity.authored.component = component_definition(node);
+            }
+            entity
         } else {
             let bytes = serde_json::to_vec(&opaque_payload(node))
                 .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
@@ -901,34 +1198,36 @@ pub fn import_nodes(
                     y: number(node, "/y"),
                 };
             }
-            if kind == "FRAME" {
-                let layout = &mut entity.authored.layout;
-                match layout_mode(node) {
-                    "vertical" => {
-                        layout.family = LayoutFamily::Stack;
-                        layout.direction = FlowDirection::Column;
-                    }
-                    "horizontal" => {
-                        layout.family = LayoutFamily::Stack;
-                        layout.direction = FlowDirection::Row;
-                    }
-                    _ => {}
+            if kind == "INSTANCE" {
+                // Appearance comes from the component and root overrides;
+                // the state is read once every layer has its id.
+                for (property, reason) in unsupported_properties(node) {
+                    fidelity.push(FidelityEntry {
+                        target: CorrespondenceTarget::Entity { id },
+                        pointer: pointer(property),
+                        status: Fidelity::Unsupported { reason },
+                    });
                 }
-                if layout.family == LayoutFamily::Stack {
-                    layout.gap = number(node, "/layout/gap");
-                    layout.padding = Edges {
-                        top: number(node, "/layout/padding/0"),
-                        right: number(node, "/layout/padding/1"),
-                        bottom: number(node, "/layout/padding/2"),
-                        left: number(node, "/layout/padding/3"),
-                    };
-                    layout.align = match node.pointer("/layout/crossAlign").and_then(Value::as_str)
-                    {
-                        Some("center") => Align::Center,
-                        Some("max") => Align::End,
-                        _ => Align::Start,
-                    };
+                for property in ["name", "size", "position"] {
+                    fidelity.push(FidelityEntry {
+                        target: CorrespondenceTarget::Entity { id },
+                        pointer: pointer(property),
+                        status: Fidelity::Lossless,
+                    });
                 }
+                correspondences.push(HostCorrespondenceRecord {
+                    target: CorrespondenceTarget::Entity { id },
+                    host_object_id: item.id.clone(),
+                    host_property: None,
+                });
+                if item.parent.is_none() {
+                    document.roots.push(id);
+                }
+                document.entities.insert(id, entity);
+                continue;
+            }
+            if matches!(kind, "FRAME" | "COMPONENT") {
+                entity.authored.layout = layout_of(node);
             }
             if kind != "TEXT" {
                 match fill(node) {
@@ -1012,6 +1311,152 @@ pub fn import_nodes(
         }
         document.entities.insert(id, entity);
     }
+    let host_pointer = |host: &str, property: &str| format!("/host/nodes/{host}/{property}");
+    // Component bindings, from the saved file (RFC 0018).
+    let parents: BTreeMap<&str, &str> = walked
+        .iter()
+        .filter_map(|item| Some((item.id.as_str(), item.parent.as_deref()?)))
+        .collect();
+    if let Some(supplement) = supplement {
+        for (host, fields) in &supplement.bindings {
+            let Some(&entity_id) = ids.get(host) else {
+                continue;
+            };
+            let mut ancestor = parents.get(host.as_str()).copied();
+            let mut definition = None;
+            while let Some(candidate) = ancestor {
+                if let Some(entity) = ids.get(candidate).and_then(|id| document.entities.get(id))
+                    && entity.kind == EntityKind::Component
+                {
+                    definition.clone_from(&entity.authored.component);
+                    break;
+                }
+                ancestor = parents.get(candidate).copied();
+            }
+            let Some(entity) = document.entities.get_mut(&entity_id) else {
+                continue;
+            };
+            for (field, name) in fields {
+                let parameter = definition.as_ref().and_then(|definition| {
+                    definition
+                        .parameters
+                        .iter()
+                        .find(|parameter| &parameter.name == name)
+                });
+                let bound = binding_field(field).filter(|field| {
+                    parameter.is_some_and(|parameter| match field {
+                        BindingField::Visible => {
+                            matches!(parameter.kind, ParameterKind::Boolean { .. })
+                        }
+                        BindingField::TextContent => {
+                            matches!(parameter.kind, ParameterKind::Text { .. })
+                                && entity.authored.text.is_some()
+                        }
+                        BindingField::Component => false,
+                    })
+                });
+                if let Some(bound) = bound {
+                    entity.authored.bindings.insert(bound, name.clone());
+                } else {
+                    fidelity.push(FidelityEntry {
+                        target: CorrespondenceTarget::Entity { id: entity_id },
+                        pointer: host_pointer(host, "bindings"),
+                        status: Fidelity::Unsupported {
+                            reason: format!("binding of {field} to {name} is outside the profile"),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    // Instance state, now that every layer has its id.
+    let nodes: BTreeMap<&str, &Value> = walked
+        .iter()
+        .map(|item| (item.id.as_str(), item.node))
+        .collect();
+    for item in &walked {
+        let id = ids[&item.id];
+        let Some(EntityKind::Instance { component }) =
+            document.entities.get(&id).map(|entity| entity.kind.clone())
+        else {
+            continue;
+        };
+        let main = main_component(item.node).and_then(|main| nodes.get(main.as_str()).copied());
+        let definition = document
+            .entities
+            .get(&component)
+            .and_then(|entity| entity.authored.component.clone());
+        let mut faces = Vec::new();
+        let state = match (main, definition) {
+            (Some(main), Some(definition)) => {
+                instance_state(item.node, main, &definition, &document, &ids, &mut faces)
+            }
+            _ => Err("the main component is not mapped".to_owned()),
+        };
+        if let Ok(state) = state {
+            for face in faces {
+                let asset = face_asset(&face);
+                document.assets.entry(asset.id).or_insert(asset);
+            }
+            if let Some(entity) = document.entities.get_mut(&id) {
+                entity.authored.instance = state;
+            }
+            fidelity.push(FidelityEntry {
+                target: CorrespondenceTarget::Entity { id },
+                pointer: host_pointer(&item.id, "componentProperties"),
+                status: Fidelity::Lossless,
+            });
+        } else {
+            let bytes = serde_json::to_vec(&opaque_payload(item.node))
+                .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+            let mut opaque = Entity::new(
+                id,
+                EntityKind::Unknown(UnknownKind {
+                    namespace: OPAQUE_NAMESPACE.to_owned(),
+                    kind: "instance".to_owned(),
+                    schema_version: 1,
+                    payload: OpaquePayload {
+                        encoding: OpaqueEncoding::Octets,
+                        bytes,
+                    },
+                }),
+            );
+            opaque.name = item
+                .node
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            document.entities.insert(id, opaque);
+            fidelity.retain(|entry| entry.target != CorrespondenceTarget::Entity { id });
+            fidelity.push(FidelityEntry {
+                target: CorrespondenceTarget::Entity { id },
+                pointer: host_pointer(&item.id, "type"),
+                status: Fidelity::PreservedUnrenderable {
+                    namespace: OPAQUE_NAMESPACE.to_owned(),
+                },
+            });
+        }
+    }
+    if supplement.is_none() {
+        for item in &walked {
+            let id = ids[&item.id];
+            if document.entities.get(&id).is_some_and(|entity| {
+                entity
+                    .authored
+                    .component
+                    .as_ref()
+                    .is_some_and(|definition| !definition.parameters.is_empty())
+            }) {
+                fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: host_pointer(&item.id, "componentPropertyDefinitions"),
+                    status: Fidelity::Approximated {
+                        reason: "node.get does not report which layers component properties drive; pass the saved file to read the bindings".to_owned(),
+                    },
+                });
+            }
+        }
+    }
     if document
         .entities
         .values()
@@ -1031,6 +1476,43 @@ pub fn import_nodes(
     if !errors.is_empty() {
         return Err(AdapterError::InvalidDocument(errors.join(",")));
     }
+    // Self-check: NUIF's expansion of each instance against the host's
+    // materialized children.
+    if let Ok(expansion) = nuif_core::expand_instances(&document) {
+        for item in &walked {
+            let id = ids[&item.id];
+            let Some(expanded) = expansion.document.entities.get(&id) else {
+                continue;
+            };
+            if !matches!(expanded.kind, EntityKind::Instance { .. })
+                || document
+                    .entities
+                    .get(&id)
+                    .is_none_or(|entity| !matches!(entity.kind, EntityKind::Instance { .. }))
+            {
+                continue;
+            }
+            let mut mismatches = Vec::new();
+            compare_materialized(
+                children(item.node),
+                &expanded.children,
+                &expansion.document,
+                &mut mismatches,
+            );
+            if !mismatches.is_empty() {
+                fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id },
+                    pointer: host_pointer(&item.id, "children"),
+                    status: Fidelity::Approximated {
+                        reason: format!(
+                            "the host's materialized {} differ from the NUIF expansion",
+                            mismatches.join(", ")
+                        ),
+                    },
+                });
+            }
+        }
+    }
     let mut report = host_report(&document, HostDirection::Import, fidelity, correspondences)?;
     NODES_PROFILE_NAME.clone_into(&mut report.profile);
     Ok(ImportedNodes {
@@ -1039,6 +1521,103 @@ pub fn import_nodes(
         repaired,
         report,
     })
+}
+
+/// Names of host instance children whose text or visibility differ from the
+/// materialized entities.
+fn compare_materialized(
+    host: &[Value],
+    materialized: &[EntityId],
+    expanded: &Document,
+    mismatches: &mut Vec<String>,
+) {
+    for (child, id) in host.iter().zip(materialized) {
+        let Some(entity) = expanded.entities.get(id) else {
+            continue;
+        };
+        let name = child.get("name").and_then(Value::as_str).unwrap_or("layer");
+        if let (Some(characters), Some(text)) = (
+            child.get("characters").and_then(Value::as_str),
+            entity.authored.text.as_ref(),
+        ) && characters != text.content
+        {
+            mismatches.push(format!("{name} text"));
+        }
+        let visible = child.get("visible").and_then(Value::as_bool) != Some(false);
+        if visible != entity.authored.visual.visible {
+            mismatches.push(format!("{name} visibility"));
+        }
+        if node_type(child) != "INSTANCE" {
+            compare_materialized(children(child), &entity.children, expanded, mismatches);
+        }
+    }
+}
+
+/// Kinds that hug their content: frames, components and instances.
+const fn is_frame_like(kind: &EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::Container | EntityKind::Component | EntityKind::Instance { .. }
+    )
+}
+
+/// Whether `parent` is inside (or is) a component definition.
+fn inside_component(document: &Document, parent: Option<EntityId>) -> bool {
+    let mut current = parent;
+    let mut steps = 0;
+    while let Some(id) = current {
+        steps += 1;
+        if steps > MAX_NODES {
+            return false;
+        }
+        if document
+            .entities
+            .get(&id)
+            .is_some_and(|entity| entity.kind == EntityKind::Component)
+        {
+            return true;
+        }
+        current = document.parent_of(id);
+    }
+    false
+}
+
+/// `instance.setProperties` values that turn `present` into `wanted`;
+/// removed values return to their defaults.
+fn instance_properties(
+    document: &Document,
+    component: EntityId,
+    wanted: &InstanceState,
+    present: &InstanceState,
+) -> Result<Map<String, Value>, AdapterError> {
+    let definition = document
+        .entities
+        .get(&component)
+        .and_then(|entity| entity.authored.component.as_ref())
+        .ok_or(AdapterError::PlanMismatch)?;
+    let mut properties = Map::new();
+    for parameter in &definition.parameters {
+        let name = &parameter.name;
+        let before = present.parameters.get(name);
+        let after = wanted.parameters.get(name);
+        if before == after {
+            continue;
+        }
+        let value = after
+            .cloned()
+            .unwrap_or_else(|| parameter.kind.default_value());
+        let value = match value {
+            ParameterValue::Boolean(value) => json!(value),
+            ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
+            ParameterValue::Component(_) => {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "component parameter {name} is outside {NODES_PROFILE_NAME}"
+                )));
+            }
+        };
+        properties.insert(name.clone(), value);
+    }
+    Ok(properties)
 }
 
 fn size_params(
@@ -1055,7 +1634,7 @@ fn size_params(
                 params.insert(axis.to_owned(), json!("fixed"));
                 params.insert(length.to_owned(), json!(value));
             }
-            SizeIntent::Auto if entity.kind == EntityKind::Container => {
+            SizeIntent::Auto if is_frame_like(&entity.kind) => {
                 params.insert(axis.to_owned(), json!("hug"));
             }
             // Text hugs through its auto-resize mode (text_params).
@@ -1074,7 +1653,7 @@ fn size_params(
 }
 
 fn layout_params(entity: &Entity, params: &mut Map<String, Value>) -> Result<(), AdapterError> {
-    if entity.kind != EntityKind::Container {
+    if !matches!(entity.kind, EntityKind::Container | EntityKind::Component) {
         return Ok(());
     }
     let layout = &entity.authored.layout;
@@ -1133,6 +1712,14 @@ fn entity_params(
         params.insert("name".to_owned(), json!(name));
     }
     size_params(entity, &mut params, pointer)?;
+    if matches!(entity.kind, EntityKind::Instance { .. }) {
+        // An instance's appearance comes from its component and overrides.
+        if !in_flow {
+            params.insert("x".to_owned(), json!(entity.authored.position.x));
+            params.insert("y".to_owned(), json!(entity.authored.position.y));
+        }
+        return Ok(params);
+    }
     layout_params(entity, &mut params)?;
     let is_text = entity.kind == EntityKind::Text;
     if is_text {
@@ -1201,7 +1788,7 @@ fn entity_params(
             params.insert("strokeAlign".to_owned(), json!(align));
         }
     }
-    if entity.kind == EntityKind::Container {
+    if matches!(entity.kind, EntityKind::Container | EntityKind::Component) {
         params.insert("clip".to_owned(), json!(visual.clip_content));
     } else if visual.clip_content {
         return Err(AdapterError::UnsupportedDocument(format!(
@@ -1223,17 +1810,34 @@ fn entity_params(
 /// Rejects changes to opaque layers, kind changes, layers absent from the
 /// document (unless `retain_unmanaged` or `allow_deletions`), values without a
 /// `FigCraft` form, and any plan that does not re-import to `document`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "plan stages stay together so each refusal is auditable"
-)]
 pub fn plan_nodes(
     document: &Document,
     snapshot: &NodeSnapshot,
     correspondence: &NodeCorrespondence,
     options: &HostOptions,
 ) -> Result<NodePlan, AdapterError> {
-    let current = import_nodes(snapshot, correspondence)?;
+    plan_nodes_with(document, snapshot, correspondence, options, None)
+}
+
+/// [`plan_nodes`] with the saved-file supplement used for the import.
+///
+/// # Errors
+///
+/// As [`plan_nodes`]; also rejects changes to component definitions and
+/// bindings, instance overrides, component swaps, and structure changes
+/// inside components.
+#[expect(
+    clippy::too_many_lines,
+    reason = "plan stages stay together so each refusal is auditable"
+)]
+pub fn plan_nodes_with(
+    document: &Document,
+    snapshot: &NodeSnapshot,
+    correspondence: &NodeCorrespondence,
+    options: &HostOptions,
+    supplement: Option<&SavedSupplement>,
+) -> Result<NodePlan, AdapterError> {
+    let current = import_nodes_with(snapshot, correspondence, supplement)?;
     let host_of: BTreeMap<EntityId, String> = current
         .correspondence
         .nodes
@@ -1259,6 +1863,16 @@ pub fn plan_nodes(
     for (entity, host) in &host_of {
         if document.entities.contains_key(entity) {
             continue;
+        }
+        if current
+            .document
+            .entities
+            .get(entity)
+            .is_some_and(|existing| existing.kind == EntityKind::Component)
+        {
+            return Err(AdapterError::UnsupportedHostChange(format!(
+                "deleting component {host} is outside this profile"
+            )));
         }
         if options.allow_deletions {
             removed.push(host_ref(host));
@@ -1307,8 +1921,49 @@ pub fn plan_nodes(
                     "layer {host} changes kind or opaque content"
                 )));
             }
+            if existing.authored.component != entity.authored.component
+                || existing.authored.bindings != entity.authored.bindings
+            {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "{pointer}: component definitions and bindings are read-only in {NODES_PROFILE_NAME}"
+                )));
+            }
+            if let (
+                EntityKind::Instance { component: before },
+                EntityKind::Instance { component: after },
+            ) = (&existing.kind, &entity.kind)
+            {
+                if before != after {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: swapping an instance's component is outside {NODES_PROFILE_NAME}"
+                    )));
+                }
+                let empty = InstanceState::default();
+                let wanted = entity.authored.instance.as_ref().unwrap_or(&empty);
+                let present = existing.authored.instance.as_ref().unwrap_or(&empty);
+                if wanted.overrides != present.overrides {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: instance overrides are read-only in {NODES_PROFILE_NAME}"
+                    )));
+                }
+                if wanted.parameters != present.parameters {
+                    let properties = instance_properties(document, *after, wanted, present)?;
+                    steps.push(CommandStep {
+                        command: "instance.setProperties".to_owned(),
+                        params: json!({"ids": [host_ref(&host)], "properties": properties}),
+                        name: None,
+                    });
+                }
+            }
             let existing_parent = current.document.parent_of(id);
             if existing_parent != parent {
+                if inside_component(document, parent)
+                    || inside_component(&current.document, existing_parent)
+                {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: structure changes inside components are outside {NODES_PROFILE_NAME}"
+                    )));
+                }
                 let mut params = json!({"ids": [host_ref(&host)]});
                 if let Some(parent_ref) = &parent_ref {
                     params["parent"] = parent_ref.clone();
@@ -1351,6 +2006,64 @@ pub fn plan_nodes(
                 }
             }
         } else {
+            if inside_component(document, parent) {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "{pointer}: structure changes inside components are outside {NODES_PROFILE_NAME}"
+                )));
+            }
+            if let EntityKind::Instance { component } = entity.kind {
+                let state = entity.authored.instance.clone().unwrap_or_default();
+                if !state.overrides.is_empty() {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: overrides on a new instance are planned once it exists"
+                    )));
+                }
+                let main = references.get(&component).cloned().ok_or_else(|| {
+                    AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: the instance's component is not in the host"
+                    ))
+                })?;
+                let mut params = json!({"component": main});
+                if let Some(parent_ref) = &parent_ref {
+                    params["parent"] = parent_ref.clone();
+                }
+                let name = format!("n{}", created.len());
+                let placeholder = format!("{PLAN_NODE_PREFIX}{id}");
+                created.push((steps.len(), placeholder.clone()));
+                steps.push(CommandStep {
+                    command: "instance.create".to_owned(),
+                    params,
+                    name: Some(name.clone()),
+                });
+                let reference = json!({"$ref": name});
+                let mut props = entity_params(document, entity, in_flow, &pointer)?;
+                props.insert(
+                    "pluginData".to_owned(),
+                    json!({NUIF_ID_KEY: id.to_string()}),
+                );
+                props.insert("ids".to_owned(), json!([reference.clone()]));
+                steps.push(CommandStep {
+                    command: "node.set".to_owned(),
+                    params: Value::Object(props),
+                    name: None,
+                });
+                if !state.parameters.is_empty() {
+                    let properties = instance_properties(
+                        document,
+                        component,
+                        &state,
+                        &InstanceState::default(),
+                    )?;
+                    steps.push(CommandStep {
+                        command: "instance.setProperties".to_owned(),
+                        params: json!({"ids": [reference.clone()], "properties": properties}),
+                        name: None,
+                    });
+                }
+                planned.nodes.insert(placeholder, id);
+                references.insert(id, reference);
+                continue;
+            }
             let kind = match entity.kind {
                 EntityKind::Container => "frame",
                 EntityKind::Shape(ShapeKind::Rectangle) => "rectangle",
@@ -1358,7 +2071,7 @@ pub fn plan_nodes(
                 EntityKind::Text => "text",
                 _ => {
                     return Err(AdapterError::UnsupportedDocument(format!(
-                        "{pointer}: only frames, rectangles, ellipses and text can be created"
+                        "{pointer}: only frames, rectangles, ellipses, text and instances can be created"
                     )));
                 }
             };
@@ -1389,7 +2102,7 @@ pub fn plan_nodes(
 
     // Child order, against the order the steps above produce.
     let simulated = simulate(snapshot, &steps, &created)?;
-    let ordering = import_nodes(&simulated, &planned)?;
+    let ordering = import_nodes_with(&simulated, &planned, supplement)?;
     for (id, entity) in &document.entities {
         let Some(observed) = ordering.document.entities.get(id) else {
             continue;
@@ -1417,7 +2130,7 @@ pub fn plan_nodes(
     }
 
     let simulated = simulate(snapshot, &steps, &created)?;
-    let reimported = import_nodes(&simulated, &planned)?;
+    let reimported = import_nodes_with(&simulated, &planned, supplement)?;
     let mut observed = reimported.document.clone();
     if options.retain_unmanaged {
         observed
@@ -1582,6 +2295,64 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     }
 }
 
+/// A new `INSTANCE` layer of `main` as `instance.create` makes it: the main
+/// component's properties and children (with fresh ids), default property
+/// values and no overrides.
+fn instantiate(main: &Value, main_id: &str, placeholder: &str) -> Value {
+    fn renumber(node: &mut Value, placeholder: &str, next: &mut usize) {
+        if let Some(object) = node.as_object_mut() {
+            object.insert("id".to_owned(), json!(format!("{placeholder}/{next}")));
+            object.remove("overrides");
+            *next += 1;
+        }
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            for child in children {
+                renumber(child, placeholder, next);
+            }
+        }
+    }
+    let mut node = main.clone();
+    let defaults: Map<String, Value> = main
+        .get("componentPropertyDefinitions")
+        .and_then(Value::as_object)
+        .map(|definitions| {
+            definitions
+                .iter()
+                .filter_map(|(name, definition)| {
+                    Some((name.clone(), definition.get("default")?.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        let mut next = 0;
+        for child in children {
+            renumber(child, placeholder, &mut next);
+        }
+    }
+    if let Some(object) = node.as_object_mut() {
+        for key in [
+            "componentPropertyDefinitions",
+            "pluginData",
+            "overrides",
+            "x",
+            "y",
+        ] {
+            object.remove(key);
+        }
+        object.insert("id".to_owned(), json!(placeholder));
+        object.insert("type".to_owned(), json!("INSTANCE"));
+        object.insert("mainComponent".to_owned(), host_ref(main_id));
+        if let Some(name) = main.get("name") {
+            object.insert("mainComponentName".to_owned(), name.clone());
+        }
+        if !defaults.is_empty() {
+            object.insert("componentProperties".to_owned(), Value::Object(defaults));
+        }
+    }
+    node
+}
+
 /// Applies node plan steps to a snapshot copy with `FigCraft`'s documented
 /// semantics for the commands this profile emits.
 #[expect(
@@ -1654,6 +2425,52 @@ fn simulate(
                 }
                 if let Some(name) = &step.name {
                     names.insert(name.clone(), placeholder);
+                }
+            }
+            "instance.create" => {
+                let placeholder =
+                    (*placeholders.get(&index).ok_or_else(|| fail(index))?).to_owned();
+                let main_id = params
+                    .get("component")
+                    .and_then(|component| reference_id(component, &names))
+                    .ok_or_else(|| fail(index))?;
+                let path = find_path(&roots, &main_id).ok_or_else(|| fail(index))?;
+                let main = node_at(&mut roots, &path)
+                    .ok_or_else(|| fail(index))?
+                    .clone();
+                let node = instantiate(&main, &main_id, &placeholder);
+                match params.get("parent") {
+                    Some(parent) => {
+                        let parent = reference_id(parent, &names).ok_or_else(|| fail(index))?;
+                        let path = find_path(&roots, &parent).ok_or_else(|| fail(index))?;
+                        node_at(&mut roots, &path)
+                            .and_then(|parent| parent.get_mut("children"))
+                            .and_then(Value::as_array_mut)
+                            .ok_or_else(|| fail(index))?
+                            .push(node);
+                    }
+                    None => roots.push(node),
+                }
+                if let Some(name) = &step.name {
+                    names.insert(name.clone(), placeholder);
+                }
+            }
+            "instance.setProperties" => {
+                let properties = params
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| fail(index))?;
+                for id in &ids {
+                    let path = find_path(&roots, id).ok_or_else(|| fail(index))?;
+                    let node = node_at(&mut roots, &path).ok_or_else(|| fail(index))?;
+                    let values = node
+                        .as_object_mut()
+                        .ok_or_else(|| fail(index))?
+                        .entry("componentProperties")
+                        .or_insert_with(|| json!({}));
+                    for (name, value) in properties {
+                        values[name.as_str()] = value.clone();
+                    }
                 }
             }
             "node.reparent" => {

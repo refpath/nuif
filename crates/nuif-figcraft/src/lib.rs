@@ -47,12 +47,17 @@ pub const CREATED_DIMENSION_SCOPES: &[&str] = &["CORNER_RADIUS", "WIDTH_HEIGHT",
 
 mod nodes;
 mod plan;
+mod saved;
 
 pub use nodes::{
     ImportedNodes, MAX_NODE_SNAPSHOT_BYTES, MAX_NODES, NODES_PROFILE_NAME, NUIF_ID_KEY,
     NodeCorrespondence, NodePlan, NodeSnapshot, OPAQUE_NAMESPACE, UNOBSERVED_TEXT_PROPERTIES,
-    bind_node_results, face_asset_id, import_nodes, parse_node_snapshot, plan_nodes,
-    simulate_node_plan,
+    bind_node_results, face_asset_id, import_nodes, import_nodes_with, parse_node_snapshot,
+    plan_nodes, plan_nodes_with, simulate_node_plan,
+};
+pub use saved::{
+    MAX_SAVED_ARCHIVE_BYTES, MAX_SAVED_DOCUMENT_BYTES, SAVED_DOCUMENT_VERSION, SavedSupplement,
+    parse_saved_document, read_saved_supplement,
 };
 
 pub use plan::{
