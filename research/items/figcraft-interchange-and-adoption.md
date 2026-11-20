@@ -129,8 +129,9 @@ NUIF statements at local revision `af36b8c`:
 Dependency observations from lockfile comparison (no build was run): both
 workspaces use edition 2024 and resolver 3 and share identical versions of serde,
 png, harfrust 0.13.3 and wasm-bindgen 0.2.129. NUIF declares `rust-version` 1.97
-against FigCraft 1.95; exact pins would downgrade FigCraft's zip 9.1.1 to 9.0.3
-through `nuif-penpot` and add a fourth skrifa version; `nuif-text` has
+against FigCraft 1.95; at the reviewed revision the exact pin `zip =9.0.3` would
+have downgraded FigCraft's zip 9.1.1 through `nuif-penpot` (NUIF now pins
+9.8.1), and `skrifa =0.46.2` would add a fourth skrifa version; `nuif-text` has
 `font-test-data` as a normal dependency. The set `nuif-core`, `nuif-codec`,
 `nuif-protocol`, `nuif-adapter` adds about seven crates absent from FigCraft's
 lockfile.
@@ -178,15 +179,20 @@ popularity. Whole-file interchange additionally needs a measured larger resource
 profile; synchronization needs persistent correspondence, diff-to-patch and
 three-way merge.
 
-Implementation status at 2026-11-20:
-proposed RFC 0014 resolves the spec 07 and spec 08 conflict with a
-minimum-envelope-version rule; proposed RFC 0015 adds typed token collections,
-ordered modes, aliases and mode selection; `nuif-css-tokens-0` and
-`nuif-figcraft-variables-0` implement the CSS and FigCraft sides. Workspace
-tests cover the round trip through a simulated host, and one local native
-trial with `figcraft-cli 0.18.1` applied the plan, re-read `variable.list` and
-reproduced the canonical hash, an empty no-op plan and a single CSS span edit
-for a host edit. Node, component, paint and text interchange remain open.
+Implementation status at 2026-11-20: proposed RFC 0014 resolves the spec 07
+and spec 08 conflict with a minimum-envelope-version rule; proposed RFC 0015
+adds typed token collections, ordered modes, aliases and mode selection.
+`nuif-css-tokens-0` imports custom properties from several stylesheets into one
+or more collections with base-scope cascade, `var()` fallbacks and `rem`, and
+writes value edits, mode overrides and new tokens back as span edits.
+`nuif-figcraft-variables-0` imports `variable.list` snapshots, links existing
+files by `codeSyntax.WEB` or name, and plans collection, mode and value changes
+(optionally by resolved value, leaving the host's alias structure intact),
+verified against a simulated host. `nuif css-tokens` and `nuif figcraft`
+expose both on the command line. Local native trials with `figcraft-cli
+0.18.1` passed four scenarios (create, host edit, host addition with id
+remapping, linking an existing file); a macOS CI job pins and verifies the CLI
+release. Node, component, paint and text interchange remain open.
 
 Carrying every FigCraft-only property as an opaque `preserved_unrenderable`
 extension would give FigCraft lossless self-round-trips with current code but no

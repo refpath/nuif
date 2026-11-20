@@ -381,14 +381,17 @@ refused, and a document's envelope version equals the lowest version its
 content requires, so version-1 fixtures keep their bytes. Proposed RFC 0015
 adds typed token collections with ordered modes, aliases and entity mode
 selection as envelope version 2, with exact-inverse operations. The
-`nuif-css-tokens-0` profile imports CSS custom properties from declared
-top-level mode scopes and writes value edits back as single-span patches; the
-`nuif-figcraft-variables-0` profile maps FigCraft `variable.list` snapshots to
-those collections and plans `figcraft-cli run` steps that are verified by
-re-import of a simulated host state. `cargo xtask gate-css-tokens` and
-`cargo xtask gate-figcraft` run the local tests; with `NUIF_FIGCRAFT_CLI` set,
-`gate-figcraft` also runs a native trial. One local trial with
-`figcraft-cli 0.18.1` reproduced the canonical hash, an empty no-op plan and a
-single CSS span edit for a host edit. CI execution against a pinned FigCraft
-release, real permission-cleared token sheets, and node, component, paint and
-text interchange (`nuif:experiment:figcraft-node-snapshot-adapter`) remain open.
+`nuif-css-tokens-0` profile imports CSS custom properties from one or more
+stylesheets into collections with base-scope cascade, `var()` fallbacks and
+`rem`, and synchronizes value edits, mode overrides and new tokens back as span
+edits. The `nuif-figcraft-variables-0` profile imports FigCraft `variable.list`
+snapshots, links existing files, and plans collection, mode and value changes
+as `figcraft-cli run` steps verified against a simulated host, including a
+resolved-value mode that keeps the host's alias structure. Both are exposed as
+`nuif css-tokens` and `nuif figcraft` commands. `cargo xtask gate-css-tokens`
+and `cargo xtask gate-figcraft` run in `cargo xtask all`; with
+`NUIF_FIGCRAFT_CLI` set, `gate-figcraft` also runs four native scenarios, and a
+macOS CI job installs a pinned, SHA-256-verified `figcraft-cli` release for
+them. Local native runs with `figcraft-cli 0.18.1` passed. A retained hosted CI
+run, permission-cleared real token sheets, and node, component, paint and text
+interchange (`nuif:experiment:figcraft-node-snapshot-adapter`) remain open.

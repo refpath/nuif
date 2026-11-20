@@ -6,58 +6,115 @@ RFC 0015 token collections in a version-2 document (RFC 0014).
 
 ## Declaration
 
-A profile names one collection and an ordered list of scopes, each an exact
-top-level selector and a mode name. The first scope's mode is the default
-mode; several selectors may name the same mode. Selectors are compared after
-comment removal and whitespace normalization; no selector matching or cascade
-evaluation takes place.
+A profile declares one or more collections, each with ordered modes (the first
+is the default), and a list of scopes. A scope is an exact top-level prelude
+(a selector such as `.dark` or an at-rule prelude such as `@theme`), the
+collection it belongs to (the first collection when omitted) and either a mode
+or no mode. A scope without a mode is a base scope: its values apply to every
+mode of its collection that has no mode-specific declaration later in cascade
+order. Preludes are compared after comment removal and whitespace
+normalization; no selector matching takes place.
 
-## Mapping
+```json
+{
+  "collections": [{"name": "Colour", "modes": ["Dark", "Light"]}],
+  "scopes": [
+    {"selector": ":root", "mode": null},
+    {"selector": ":root:not(.dark)", "mode": "Light"},
+    {"selector": ".dark", "mode": "Dark"}
+  ],
+  "root_font_size_px": 16
+}
+```
+
+Several sources may be imported together. Later sources follow earlier ones in
+cascade order.
+
+## Cascade and identity
+
+For each token and mode, the governing declaration is the last mode-specific
+declaration, else the last base declaration, ordered by source and then byte
+offset. A token belongs to exactly one collection. Identities are
+SHA-256-derived from the profile name, the collection name and the token or
+mode name, so a re-import of the same names keeps the same ids. A rename is a
+new token. A mode value equal to the default-mode value is omitted.
+
+## Values
 
 | CSS | NUIF |
 |---|---|
-| `--name: …;` inside a declared scope | token `name` in the collection |
-| value in a default-mode scope | `Token.value` |
-| value in another mode's scope | collection `mode_values` entry |
 | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | `color`, components `byte / 255` |
 | `rgb()` / `rgba()` with integer channels and a decimal or percent alpha | `color` |
 | `<number>px` | `dimension` |
+| `<number>rem` with a declared root size | `dimension` in pixels |
 | plain decimal number | `number` |
-| `var(--other)` without fallback | alias to token `other` |
+| `var(--other)` or `var(--other, fallback)`, `--other` declared in the sources | alias to `other` |
+| `var(--other, fallback)`, `--other` declared nowhere in the sources | the fallback literal, `approximated` |
 
-Identities are SHA-256-derived from the profile name, collection name and the
-token or mode name, so a re-import of the same names keeps the same ids. A
-rename is a new token.
+A cross-collection alias must target a collection with one mode, so that CSS
+context resolution and NUIF mode resolution agree.
 
 ## Unsupported and retained
 
 Every byte outside a mapped value span is retained. Each of the following
 produces an `unsupported` fidelity entry and the token is not imported:
-values outside the table (for example `oklch()`, `calc()`, `rem`, fallbacks),
-declarations in undeclared scopes, at-rules or nested blocks, a token without
-a default-mode value, a token declared twice for one mode, mode values of
-different types, and aliases to unsupported or unmapped tokens. Alias cycles
-are unsupported rather than errors.
+values outside the table (for example `oklch()`, `calc()`, durations, easing
+functions, font stacks and shadows), declarations in undeclared scopes,
+at-rules or nested blocks, a token without a value in some mode of its
+collection, same-source duplicates within one scope kind, a mode-specific
+declaration that precedes the base declaration in cascade order, a token
+declared in scopes of two collections, mixed value types, aliases to
+unsupported tokens, cross-collection aliases to multi-mode collections and
+alias cycles.
 
 ## Synchronization
 
-`synchronize` first re-imports the retained source and refuses it if it no
-longer produces the retained document. Only values at existing
-correspondences may change; each changed value replaces exactly its span with
-canonical text (lower-case hex when every channel is a byte value, otherwise
-`rgb(r g b / a)`; `Npx`; shortest decimal; `var(--name)`). Structural edits
-(rename, new token, new mode value, removal) are refused as unmapped changes,
-values without an exact representation are refused, and the output must
-re-import to the edited document.
+`synchronize_sources` first re-imports the retained sources and refuses them if
+they no longer produce the retained document. Then:
+
+- a changed value replaces exactly its governing declaration's value span
+  (only the fallback span for a fallback-imported value), in the slot's unit
+  (`px`, `rem`) and keeping an alias's fallback text;
+- a mode whose value diverges from a shared base declaration receives a new
+  declaration in the last block of that mode's scope after the base
+  declaration;
+- a new token is inserted into the last base-scope block of its collection
+  (or each mode's block when the collection has no base scope); its id is
+  remapped to the id the CSS assigns and returned in `remapped`;
+- removals, renames, type changes, collection or mode changes and non-token
+  content are refused, as are values without an exact representation,
+  insertions without a receiving block, and blocks whose last declaration
+  lacks a semicolon.
+
+The output must re-import to the edited document (mode values collapsed),
+otherwise nothing is returned. Canonical text is lower-case hex when every
+channel is a byte value, otherwise `rgb(r g b / a)`; `Npx` or `Nrem`; the
+shortest decimal; `var(--name)`.
+
+## Command line
+
+```sh
+nuif css-tokens import --profile profile.json --output tokens.nuif.json \
+  [--report report.json] tokens.css overrides.css
+nuif css-tokens sync --profile profile.json --edited edited.nuif.json \
+  --output-dir out/ [--report report.json] tokens.css overrides.css
+```
+
+`sync` writes each synchronized source under its file name in `--output-dir`
+and prints the edit counts and the id remapping.
 
 ## Limits
 
-1 MiB source, 4,096 tokens, 64 scopes and block nesting depth 64.
+1 MiB per source, 16 sources, 4,096 tokens, 64 collections, scopes and modes,
+and block nesting depth 64.
 
 ## Evidence
 
 `crates/nuif-css-tokens/src/tests.rs`: import with independent expected
-values, byte fixpoint for an unchanged document, single-span value edits,
-alias and dimension edits, stale, unmapped and unrepresentable refusals,
-ambiguous and cyclic declarations, oversized and malformed input and the
-one-over token limit.
+values; equal-value collapse; base and per-mode overrides in cascade order;
+fallbacks and `rem`; multi-source override; byte fixpoint; single-span value,
+alias and dimension edits; override and new-token insertion with remapping;
+separate primitive and semantic collections with cross-collection aliases;
+stale, structural and unrepresentable refusals; ambiguous and cyclic
+declarations; hostile and limit inputs. `crates/nuif-cli/tests/token_commands.rs`
+checks the command-line wiring.

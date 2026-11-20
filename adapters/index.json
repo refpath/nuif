@@ -3,7 +3,7 @@
   "targets": [
     {
       "id": "css-tokens",
-      "surface": "CSS custom properties declared in named top-level mode scopes",
+      "surface": "CSS custom properties declared in named top-level scopes of one or more stylesheets",
       "status": "integrated",
       "research": "css-custom-properties",
       "directions": ["import", "synchronize"],
@@ -16,8 +16,8 @@
           "gate": "gate-css-tokens"
         }
       ],
-      "next_profile": "declared @layer and @theme wrappers, rem with a declared root size, and insertion of new mode declarations",
-      "boundary": "Only exact top-level selectors mapped to modes; hex, integer rgb()/rgba(), px, plain numbers and fallback-free var() aliases. Other values, cascade contexts and at-rules are retained byte-exact and reported unsupported."
+      "next_profile": "nested @layer scopes, removal and rename of declarations, and duration, font and shadow token types",
+      "boundary": "Exact top-level preludes mapped to collections and modes with base-scope cascade; hex, integer rgb()/rgba(), px, rem, plain numbers and var() aliases with fallbacks. Other values, nested scopes, removals and renames are retained or refused and reported."
     },
     {
       "id": "figcraft",
@@ -35,7 +35,7 @@
         }
       ],
       "next_profile": "nuif:experiment:figcraft-node-snapshot-adapter after the visual-property, text and component RFCs",
-      "boundary": "Variables only: colour, number, string and boolean values and aliases over ordered modes. Colour calculations, descriptions, scopes beyond the dimension classification, library and extended collections, and every layer property are outside the profile. Native evidence is one local figcraft-cli 0.18.1 trial."
+      "boundary": "Variables only: values and aliases over ordered modes, collection and mode changes, linking, unmanaged retention, opt-in deletion and resolved-value plans. Colour calculations, descriptions, library and extended collections and every layer property are outside the profile. Native evidence is local figcraft-cli 0.18.1 trials; the CI job has no retained hosted run yet."
     },
     {
       "id": "html-css",

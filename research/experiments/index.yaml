@@ -1167,14 +1167,14 @@ experiments:
   - id: nuif:experiment:figcraft-variables-token-roundtrip
     status: active
     evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:css-custom-properties, nuif:research:dtcg]
-    implementation: [rfcs/0014-schema-evolution-and-minimum-version.md, rfcs/0015-typed-token-collections-and-modes.md, crates/nuif-core/src/tokens.rs, crates/nuif-protocol/tests/token_collections.rs, crates/nuif-css-tokens/src/lib.rs, crates/nuif-figcraft/src/lib.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, adapters/css-tokens/PROFILE.md, adapters/figcraft/VARIABLES-PROFILE.md, adapters/figcraft/fixtures/variables-list.json, xtask/src/main.rs]
+    implementation: [rfcs/0014-schema-evolution-and-minimum-version.md, rfcs/0015-typed-token-collections-and-modes.md, crates/nuif-core/src/tokens.rs, crates/nuif-protocol/tests/token_collections.rs, crates/nuif-css-tokens/src/lib.rs, crates/nuif-css-tokens/src/analyze.rs, crates/nuif-css-tokens/src/sync.rs, crates/nuif-figcraft/src/lib.rs, crates/nuif-figcraft/src/plan.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, crates/nuif-cli/src/token_commands.rs, tools/figcraft/install-figcraft-cli.sh, tools/figcraft/figcraft-cli.lock.json, .github/workflows/ci.yml, adapters/css-tokens/PROFILE.md, adapters/figcraft/VARIABLES-PROFILE.md, adapters/figcraft/fixtures/variables-list.json, xtask/src/main.rs]
     oracle: canonical-hash-roundtrip-and-byte-exact-source-patch
     continuation:
       class: external-runtime
       blocked_by:
-        - the native-host trial has one local figcraft-cli 0.18.1 run on macOS and is not part of CI or a pinned release matrix
-        - real token sheets need declared @layer and @theme wrappers, cascade contexts shared by two selectors, rem and oklch values that nuif-css-tokens-0 reports unsupported
-      next_action: Run figcraft-variables-trial against a pinned figcraft-cli release artifact in CI and record the unsupported-entry counts produced by a real permission-cleared token sheet.
+        - the macOS CI job that installs the pinned figcraft-cli release and runs the native trial has no retained hosted run
+        - real token sheets also declare durations, easing functions, font stacks, shadows and nested Tailwind mappings that nuif-css-tokens-0 reports unsupported
+      next_action: Retain the first hosted figcraft-native CI report, then run the resolved-value link-only plan against a permission-cleared token sheet and design file.
     acceptance:
       - every token and mode in a checked-in CSS custom-property fixture round-trips CSS to NUIF to a FigCraft variables snapshot to NUIF with canonical-hash equality
       - an unchanged synchronization emits an empty FigCraft command plan and byte-identical CSS
