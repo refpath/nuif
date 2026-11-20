@@ -12,6 +12,16 @@ Geometry follows established 2D vector mathematics: affine transforms, rectangle
 
 Paint supports solid colors, gradients, images, strokes, opacity, clipping/masks and compositing/blend modes. Color values MUST declare a color space; conversions are evaluator responsibilities.
 
+## Linked fonts and text style (RFC 0017)
+
+Envelope version 4 lets a text request the face declared on its font asset
+instead of exact bytes, adds relative line heights with optional whole-pixel
+snapping, half-leading, letter spacing, alignment, a stored word-wrap intent,
+overflow and a glyph colour. Name-only faces evaluate with a named estimate
+and are reported `approximated` in layout and `unsupported` in render; exact
+bytes remain the conformance baseline and core evaluation never queries a
+platform font database.
+
 ## Entity visual properties (RFC 0016)
 
 Envelope version 3 adds `authored.visual`: visibility (a hidden entity and its
