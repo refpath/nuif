@@ -113,6 +113,16 @@ Source statements at FigCraft `d4d4b57` and craft-libs `ea9407b3`:
 - Release cadence: 20 tagged releases from v0.2.0 (2026-10-10) to v0.18.1
   (2026-11-12) on the public release list.
 
+Native observations with `figcraft-cli 0.18.1` on synthetic files
+(2026-11-20): `pluginData` survives save and reload, branch creation, edits on
+the branch and `branch.merge` (including layers created on the branch, whose
+ids use the `client << 32` form); `edit.duplicate` and `edit.copy` with
+`edit.paste` copy `pluginData` verbatim to the new layers. Variables and
+collections copied from a library carry ids prefixed with the library id and
+are refused by `variable.set` in the consuming file; changes are made in the
+library file, published with `library.publish` and pulled with
+`library.acceptUpdates`.
+
 NUIF statements at local revision `af36b8c`:
 
 - Profile-0 limits are compile-time constants: 8,192 entities, tokens and assets
@@ -206,8 +216,8 @@ implementation.
 
 ## Open questions
 
-- Does `pluginData` survive duplicate, paste, branch merge and `.figcraft` export
-  in FigCraft 0.18.1?
+- How should duplicated `nuif.id` values be resolved when a duplicate and its
+  original are both edited before the next import?
 - What fraction of large real FigCraft files is image bytes rather than layers?
 - Can components, variables and paint travel through neutral NUIF profiles, or only
   through FigCraft-namespaced extensions? Tracked as
