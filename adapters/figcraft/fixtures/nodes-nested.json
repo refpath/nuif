@@ -1,0 +1,1001 @@
+{
+  "roots": [
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 21.0,
+        "x": 400.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 400.0,
+            "y": 0.0
+          },
+          "characters": "Tag",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 3,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 21.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "componentPropertyDefinitions": {
+        "Text": {
+          "default": "Tag",
+          "type": "text"
+        }
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 2,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "Chip",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 21.0,
+      "x": 400.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 90.0,
+        "width": 61.0,
+        "x": -20.0,
+        "y": -20.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 4,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "State=Off",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 21.0,
+          "x": 20.0,
+          "y": 20.0
+        },
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 36.0,
+            "x": 0.0,
+            "y": 35.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "constraints": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 8,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "name": "State=On",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "COMPONENT",
+          "width": 36.0,
+          "x": 20.0,
+          "y": 55.0
+        }
+      ],
+      "clip": true,
+      "cornerRadius": 5.0,
+      "dashes": [
+        10.0,
+        5.0
+      ],
+      "height": 90.0,
+      "id": 7,
+      "name": "Row",
+      "strokeAlign": "inside",
+      "strokeWeight": 1.0,
+      "strokes": [
+        {
+          "color": "#9747FF",
+          "type": "solid"
+        }
+      ],
+      "type": "COMPONENT_SET",
+      "width": 61.0,
+      "x": -20.0,
+      "y": -20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 21.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "componentProperties": {
+            "Text": "Tag"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 5,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "mainComponent": 2,
+          "mainComponentName": "Chip",
+          "name": "Chip",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "INSTANCE",
+          "width": 21.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 4,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "State=Off",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 21.0,
+      "x": 20.0,
+      "y": 20.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 36.0,
+        "x": 0.0,
+        "y": 35.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 36.0,
+            "x": 0.0,
+            "y": 35.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "componentProperties": {
+            "Text": "Active"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 9,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "mainComponent": 2,
+          "mainComponentName": "Chip",
+          "name": "Chip",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "INSTANCE",
+          "width": 36.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "constraints": {
+        "horizontal": "left",
+        "vertical": "top"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 8,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "name": "State=On",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "COMPONENT",
+      "width": 36.0,
+      "x": 20.0,
+      "y": 55.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 21.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "characters": "Tag",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 6,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 21.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Text": "Tag"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 5,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 2,
+      "mainComponentName": "Chip",
+      "name": "Chip",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 21.0,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 36.0,
+        "x": 0.0,
+        "y": 35.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 36.0,
+            "x": 0.0,
+            "y": 35.0
+          },
+          "characters": "Active",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 10,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 36.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Text": "Active"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 9,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 2,
+      "mainComponentName": "Chip",
+      "name": "Chip",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 36.0,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 21.0,
+        "x": 0.0,
+        "y": 100.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 0.0,
+            "y": 100.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "componentProperties": {
+            "Text": "Tag"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 12,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "mainComponent": 2,
+          "mainComponentName": "Chip",
+          "name": "Chip",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "INSTANCE",
+          "width": 21.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 11,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 4,
+      "mainComponentName": "State=Off",
+      "name": "Row",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 21.0,
+      "x": 0.0,
+      "y": 100.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 21.0,
+        "x": 0.0,
+        "y": 100.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 21.0,
+            "x": 0.0,
+            "y": 100.0
+          },
+          "characters": "Tag",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 13,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 21.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Text": "Tag"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 12,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 2,
+      "mainComponentName": "Chip",
+      "name": "Chip",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 21.0,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 44.0,
+        "x": 0.0,
+        "y": 160.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 44.0,
+            "x": 0.0,
+            "y": 160.0
+          },
+          "childCount": 1,
+          "clip": true,
+          "componentProperties": {
+            "Text": "Custom"
+          },
+          "fills": [
+            {
+              "color": "#FFFFFF",
+              "type": "solid"
+            }
+          ],
+          "height": 15.0,
+          "id": 15,
+          "layout": {
+            "columnTracks": [],
+            "contentAlign": "auto",
+            "crossAlign": "min",
+            "crossGap": 10.0,
+            "gap": 0.0,
+            "gridColumns": 2,
+            "gridRows": 2,
+            "mainAlign": "min",
+            "mode": "horizontal",
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "reverseZ": false,
+            "rowTracks": [],
+            "strokesIncluded": true,
+            "wrap": false
+          },
+          "mainComponent": 2,
+          "mainComponentName": "Chip",
+          "name": "Chip",
+          "overrides": [
+            "props"
+          ],
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "type": "INSTANCE",
+          "width": 44.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 14,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 4,
+      "mainComponentName": "State=Off",
+      "name": "Row",
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 44.0,
+      "x": 0.0,
+      "y": 160.0
+    },
+    {
+      "absoluteBounds": {
+        "height": 15.0,
+        "width": 44.0,
+        "x": 0.0,
+        "y": 160.0
+      },
+      "children": [
+        {
+          "absoluteBounds": {
+            "height": 15.0,
+            "width": 44.0,
+            "x": 0.0,
+            "y": 160.0
+          },
+          "characters": "Custom",
+          "fills": [
+            {
+              "color": "#000000",
+              "type": "solid"
+            }
+          ],
+          "fontFamily": "Inter",
+          "fontSize": 12.0,
+          "fontStyle": "Regular",
+          "height": 15.0,
+          "id": 16,
+          "letterSpacing": "0%",
+          "lineHeight": "Auto",
+          "name": "Label",
+          "sizing": {
+            "horizontal": "hug",
+            "vertical": "hug"
+          },
+          "textAlign": "left",
+          "textAutoResize": "widthAndHeight",
+          "type": "TEXT",
+          "width": 44.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "clip": true,
+      "componentProperties": {
+        "Text": "Custom"
+      },
+      "fills": [
+        {
+          "color": "#FFFFFF",
+          "type": "solid"
+        }
+      ],
+      "height": 15.0,
+      "id": 15,
+      "layout": {
+        "columnTracks": [],
+        "contentAlign": "auto",
+        "crossAlign": "min",
+        "crossGap": 10.0,
+        "gap": 0.0,
+        "gridColumns": 2,
+        "gridRows": 2,
+        "mainAlign": "min",
+        "mode": "horizontal",
+        "padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "reverseZ": false,
+        "rowTracks": [],
+        "strokesIncluded": true,
+        "wrap": false
+      },
+      "mainComponent": 2,
+      "mainComponentName": "Chip",
+      "name": "Chip",
+      "overrides": [
+        "props"
+      ],
+      "sizing": {
+        "horizontal": "hug",
+        "vertical": "hug"
+      },
+      "type": "INSTANCE",
+      "width": 44.0,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ]
+}

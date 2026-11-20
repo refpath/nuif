@@ -1,0 +1,99 @@
+{
+  "format": "figcraft",
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Page 1",
+      "type": "page"
+    },
+    "10": {
+      "id": 10,
+      "name": "Label",
+      "source": 3,
+      "type": "text"
+    },
+    "11": {
+      "id": 11,
+      "name": "Row",
+      "source": 4,
+      "type": "instance"
+    },
+    "12": {
+      "id": 12,
+      "name": "Chip",
+      "source": 5,
+      "type": "instance"
+    },
+    "13": {
+      "id": 13,
+      "name": "Label",
+      "source": 6,
+      "type": "text"
+    },
+    "14": {
+      "id": 14,
+      "name": "Row",
+      "source": 4,
+      "type": "instance"
+    },
+    "15": {
+      "id": 15,
+      "name": "Chip",
+      "source": 5,
+      "type": "instance"
+    },
+    "16": {
+      "id": 16,
+      "name": "Label",
+      "source": 6,
+      "type": "text"
+    },
+    "2": {
+      "id": 2,
+      "name": "Chip",
+      "type": "component"
+    },
+    "3": {
+      "id": 3,
+      "name": "Label",
+      "prop_refs": {
+        "characters": "Text"
+      },
+      "type": "text"
+    },
+    "4": {
+      "id": 4,
+      "name": "State=Off",
+      "type": "component"
+    },
+    "5": {
+      "id": 5,
+      "name": "Chip",
+      "source": 2,
+      "type": "instance"
+    },
+    "6": {
+      "id": 6,
+      "name": "Label",
+      "source": 3,
+      "type": "text"
+    },
+    "7": {
+      "id": 7,
+      "name": "Row",
+      "type": "componentSet"
+    },
+    "8": {
+      "id": 8,
+      "name": "State=On",
+      "type": "component"
+    },
+    "9": {
+      "id": 9,
+      "name": "Chip",
+      "source": 2,
+      "type": "instance"
+    }
+  },
+  "version": 1
+}

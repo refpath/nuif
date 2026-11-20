@@ -2759,3 +2759,110 @@ fn variants_and_instances_rebind_and_swap_through_overrides() {
     let reread = import_nodes_in(&after, &plan.planned_correspondence, node_context).unwrap();
     assert_eq!(reread.document, edited);
 }
+
+const NESTED: &str = include_str!("../../../adapters/figcraft/fixtures/nodes-nested.json");
+const NESTED_SAVED: &str =
+    include_str!("../../../adapters/figcraft/fixtures/nodes-nested-saved.json");
+
+#[test]
+fn nested_instance_values_map_to_parameter_overrides() {
+    use nuif_core::{EntityKind, OverrideValue, ParameterValue, materialized_id};
+    let snapshot = parse_node_snapshot(NESTED.as_bytes()).unwrap();
+    let supplement = parse_saved_document(NESTED_SAVED.as_bytes()).unwrap();
+    let imported =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let document = &imported.document;
+    let row = document
+        .entities
+        .values()
+        .find(|entity| {
+            entity.kind == EntityKind::Component && entity.name.as_deref() == Some("Row")
+        })
+        .unwrap();
+    let nested = row.children[0];
+    let variant = &row.authored.component.as_ref().unwrap().variants[0];
+    assert_eq!(
+        variant
+            .overrides
+            .iter()
+            .map(|item| (&item.path, &item.value))
+            .collect::<Vec<_>>(),
+        [(
+            &vec![nested],
+            &OverrideValue::Parameter {
+                name: "Text".to_owned(),
+                value: ParameterValue::Text("Active".to_owned()),
+            }
+        )]
+    );
+    let custom = instance_named(document, 160.0);
+    assert_eq!(
+        custom.authored.instance.as_ref().unwrap().overrides[0].value,
+        OverrideValue::Parameter {
+            name: "Text".to_owned(),
+            value: ParameterValue::Text("Custom".to_owned()),
+        }
+    );
+    // The plain instance has no state, and the expansion matches the host.
+    assert_eq!(instance_named(document, 100.0).authored.instance, None);
+    assert!(
+        imported
+            .report
+            .fidelity
+            .iter()
+            .all(|entry| !entry.pointer.ends_with("/children")
+                || !matches!(entry.status, Fidelity::Approximated { .. })),
+        "{:?}",
+        imported.report.fidelity
+    );
+    let chip_label = document
+        .entities
+        .values()
+        .find(|entity| {
+            entity.name.as_deref() == Some("Label") && !entity.authored.bindings.is_empty()
+        })
+        .unwrap()
+        .id;
+    let expanded = nuif_core::expand_instances(document).unwrap().document;
+    let label = materialized_id(custom.id, &[nested, chip_label]);
+    assert_eq!(
+        expanded.entities[&label]
+            .authored
+            .text
+            .as_ref()
+            .unwrap()
+            .content,
+        "Custom"
+    );
+
+    // Resetting the nested value is one resetOverride of its props group.
+    let identity = plan_nodes_with(
+        document,
+        &snapshot,
+        &imported.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    assert_eq!(&current.document, document);
+    let mut reset = current.document.clone();
+    reset
+        .entities
+        .get_mut(&custom.id)
+        .unwrap()
+        .authored
+        .instance = None;
+    let plan = plan_nodes_with(
+        &reset,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].params["group"], json!("props"));
+}

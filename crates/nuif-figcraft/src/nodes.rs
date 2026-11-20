@@ -397,6 +397,102 @@ fn variant_values(name: &str) -> Option<Vec<(String, String)>> {
     Some(values)
 }
 
+/// Overrides that turn nested instance `source` into `node`: another
+/// component (swap), other variant values and other property values. A
+/// swapped instance must show the same property values; bindings and other
+/// overrides must match.
+fn nested_instance_overrides(
+    source: &Value,
+    node: &Value,
+    path: &[EntityId],
+    component_of: &dyn Fn(&str) -> Option<EntityId>,
+    recorded_only: bool,
+) -> Result<Vec<Override>, String> {
+    let mismatch = || "nested instances differ beyond component and property values".to_owned();
+    if source.get("boundVariables") != node.get("boundVariables")
+        || style_references(source) != style_references(node)
+    {
+        return Err(mismatch());
+    }
+    let resolve = |layer: &Value| main_component(layer).and_then(|main| component_of(&main));
+    let before = resolve(source).ok_or_else(mismatch)?;
+    let after = resolve(node).ok_or_else(mismatch)?;
+    let mut out = Vec::new();
+    let mut push = |value: OverrideValue| {
+        out.push(Override {
+            path: path.to_vec(),
+            value,
+        });
+    };
+    let empty = Map::new();
+    let properties = |layer: &Value| {
+        layer
+            .get("componentProperties")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_else(|| empty.clone())
+    };
+    let (shown_before, shown_after) = (properties(source), properties(node));
+    // In an instance, FigCraft records an explicit swap as the `component`
+    // group and explicit values as `props`; other differences follow the
+    // instance's own properties.
+    let recorded = |group: &str| {
+        !recorded_only
+            || node
+                .get("overrides")
+                .and_then(Value::as_array)
+                .is_some_and(|groups| groups.iter().any(|item| item == group))
+    };
+    if before != after && !recorded("component") {
+        return Ok(out);
+    }
+    if before == after && !recorded("props") {
+        return Ok(out);
+    }
+    if before != after {
+        if shown_before != shown_after {
+            return Err(mismatch());
+        }
+        push(OverrideValue::Component(after));
+        return Ok(out);
+    }
+    let values = |layer: &Value| {
+        layer
+            .get("mainComponentName")
+            .and_then(Value::as_str)
+            .and_then(variant_values)
+            .unwrap_or_default()
+    };
+    let previous = values(source);
+    for (name, value) in values(node) {
+        if !previous.contains(&(name.clone(), value.clone())) {
+            push(OverrideValue::Parameter {
+                name,
+                value: ParameterValue::Enum(value),
+            });
+        }
+    }
+    for (name, value) in &shown_after {
+        if shown_before.get(name) == Some(value) {
+            continue;
+        }
+        let value = match value {
+            Value::Bool(value) => ParameterValue::Boolean(*value),
+            Value::String(value) => ParameterValue::Text(value.clone()),
+            other => ParameterValue::Component(
+                component_reference(other)
+                    .and_then(|host| component_of(&host))
+                    .ok_or_else(mismatch)?,
+            ),
+        };
+        push(OverrideValue::Parameter {
+            name: name.clone(),
+            value,
+        });
+    }
+    Ok(out)
+}
+
 /// Removes literal overrides whose properties are all bound by a binding
 /// override on the same layer: the binding determines them.
 fn drop_bound_literals(overrides: &mut Vec<Override>) {
@@ -548,20 +644,13 @@ fn variant_overrides(
         // A nested instance may show another component; its own state must
         // otherwise match, and its children follow its component.
         "INSTANCE" => {
-            if default.get("componentProperties") != variant.get("componentProperties")
-                || default.get("overrides") != variant.get("overrides")
-                || default.get("boundVariables") != variant.get("boundVariables")
-            {
+            if default.get("overrides") != variant.get("overrides") {
                 return Err(mismatch());
             }
-            if main_component(default) != main_component(variant) {
-                main_component(default)
-                    .and_then(|main| (resolve.component)(&main))
-                    .ok_or_else(mismatch)?;
-                let target = main_component(variant)
-                    .and_then(|main| (resolve.component)(&main))
-                    .ok_or_else(mismatch)?;
-                push(OverrideValue::Component(target));
+            for item in
+                nested_instance_overrides(default, variant, &path, resolve.component, false)?
+            {
+                push(item.value);
             }
         }
         _ => {
@@ -808,6 +897,9 @@ fn group_overrides(
             }
             // The instance's own placement and name are authored on it.
             "size" | "position" | "name" if root => {}
+            // A nested instance's component and property values are read
+            // from its main component and properties.
+            "props" | "component" if node_type(node) == "INSTANCE" && !root => {}
             other => {
                 return Err(format!(
                     "instance override group {other} is outside the profile"
@@ -832,6 +924,7 @@ fn match_instance_children(
     document: &Document,
     ids: &BTreeMap<String, EntityId>,
     token_of: &dyn Fn(&str) -> Option<EntityId>,
+    component_of: &dyn Fn(&str) -> Option<EntityId>,
     out: &mut Vec<Override>,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<(), String> {
@@ -857,16 +950,27 @@ fn match_instance_children(
             .entities
             .get(&definition)
             .is_none_or(|entity| matches!(entity.kind, EntityKind::Unknown(_)));
-        if node_type(child) == "INSTANCE" || opaque {
+        if opaque {
             if has_overrides
                 || child.get("componentProperties") != source.get("componentProperties")
                 || child.get("boundVariables") != source.get("boundVariables")
+                || main_component(child) != main_component(source)
             {
-                return Err(
-                    "overrides of nested instances and opaque layers are outside the profile"
-                        .to_owned(),
-                );
+                return Err("overrides of opaque layers are outside the profile".to_owned());
             }
+            continue;
+        }
+        if node_type(child) == "INSTANCE" {
+            // Its own placement and visibility groups, then its component
+            // and property values; its children follow its component.
+            group_overrides(child, &[definition], out, faces)?;
+            out.extend(nested_instance_overrides(
+                source,
+                child,
+                &[definition],
+                component_of,
+                true,
+            )?);
             continue;
         }
         group_overrides(child, &[definition], out, faces)?;
@@ -878,6 +982,7 @@ fn match_instance_children(
             document,
             ids,
             token_of,
+            component_of,
             out,
             faces,
         )?;
@@ -965,6 +1070,7 @@ fn instance_state(
         document,
         ids,
         token_of,
+        resolve,
         &mut state.overrides,
         faces,
     )?;
@@ -4072,9 +4178,12 @@ fn track_overrides(node: &mut Value, params: &Map<String, Value>, root: bool) {
 /// component's corresponding layer, as `component.resetOverride` does.
 fn reset_override(roots: &mut [Value], id: &str, group: &str) -> Option<()> {
     let path = find_path(roots, id)?;
-    // The enclosing instance and the index path from it to the layer.
+    // The enclosing instance and the index path from it to the layer; a
+    // nested instance's own values are reset from its outer instance.
+    let nested = matches!(group, "props" | "component");
+    let deepest = if nested { path.len() - 1 } else { path.len() };
     let mut instance_depth = None;
-    for depth in (1..=path.len()).rev() {
+    for depth in (1..=deepest).rev() {
         let mut node = roots.get(path[0])?;
         for index in &path[1..depth] {
             node = children(node).get(*index)?;
@@ -4109,6 +4218,7 @@ fn reset_override(roots: &mut [Value], id: &str, group: &str) -> Option<()> {
             "textAutoResize",
         ],
         "padding" | "gap" | "alignment" => &["layout"],
+        "props" => &["componentProperties", "mainComponentName", "mainComponent"],
         _ => return None,
     };
     let node = node_at(roots, &path)?;
