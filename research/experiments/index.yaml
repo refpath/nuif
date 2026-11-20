@@ -1186,17 +1186,16 @@ experiments:
       - generate a figcraft-cli run plan and require re-import of the planned state to equal the input or fail with a plan mismatch
       - reject limit-plus-one variable counts alias cycles and mode-count mismatches before any host mutation
   - id: nuif:experiment:figcraft-node-snapshot-adapter
-    status: planned
+    status: active
     evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:figma-plugin-and-rest-api-as-automation-surface, nuif:research:penpot]
-    implementation: [crates/nuif-figma/src/lib.rs, crates/nuif-adapter/src/lib.rs, docs/HOST-INTEGRATION.md]
+    implementation: [crates/nuif-figcraft/src/nodes.rs, crates/nuif-figcraft/src/tests.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, crates/nuif-cli/src/token_commands.rs, adapters/figcraft/NODES-PROFILE.md, adapters/figcraft/fixtures/nodes-card.json]
     oracle: normalized-snapshot-roundtrip-and-native-host-trial
     continuation:
       class: profile-design
       blocked_by:
-        - the core model has no opacity visibility transform corner radius stroke gradient effect or multi-run text
+        - the core model has no opacity visibility rotation corner radius stroke gradient effect or multi-run text, so such layers stay unsupported or opaque
         - components have no parameters overrides or materialization and variant modelling conflicts with FigCraft component sets
         - text binds only exact font bytes while FigCraft identifies fonts by family and style names
-        - duplicate and copy-paste copy pluginData verbatim, so nuif.id values need duplicate detection and repair before re-import
       next_action: Draft the visual-property RFC (opacity, visibility, rotation, corner radius, strokes, gradients and effects) against Penpot, HTML/CSS, Figma and FigCraft together.
     acceptance:
       - frames auto layout rectangles text and library instances in one synthetic screen map with a fidelity entry for every mapped or excluded property

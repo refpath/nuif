@@ -21,7 +21,7 @@
     },
     {
       "id": "figcraft",
-      "surface": "FigCraft variable.list snapshots and figcraft-cli run command plans",
+      "surface": "FigCraft variable.list and node.get snapshots and figcraft-cli run command plans",
       "status": "integrated",
       "research": "figcraft-interchange-and-adoption",
       "directions": ["import", "export"],
@@ -32,9 +32,16 @@
           "crate": "crates/nuif-figcraft",
           "profile": "adapters/figcraft/VARIABLES-PROFILE.md",
           "gate": "gate-figcraft"
+        },
+        {
+          "name": "nuif-figcraft-nodes-0",
+          "directions": ["import", "export"],
+          "crate": "crates/nuif-figcraft",
+          "profile": "adapters/figcraft/NODES-PROFILE.md",
+          "gate": "gate-figcraft"
         }
       ],
-      "next_profile": "nuif:experiment:figcraft-node-snapshot-adapter after the visual-property, text and component RFCs",
+      "next_profile": "visual-property, text-font and component RFCs to replace opaque layers with neutral semantics",
       "boundary": "Variables only: values and aliases over ordered modes, collection and mode changes, linking, unmanaged retention, opt-in deletion and resolved-value plans. Colour calculations, descriptions, library and extended collections and every layer property are outside the profile. Native evidence is local figcraft-cli 0.18.1 trials; the CI job has no retained hosted run yet."
     },
     {

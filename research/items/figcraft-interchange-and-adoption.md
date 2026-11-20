@@ -202,7 +202,10 @@ verified against a simulated host. `nuif css-tokens` and `nuif figcraft`
 expose both on the command line. Local native trials with `figcraft-cli
 0.18.1` passed four scenarios (create, host edit, host addition with id
 remapping, linking an existing file); a macOS CI job pins and verifies the CLI
-release. Node, component, paint and text interchange remain open.
+release. `nuif-figcraft-nodes-0` maps frames with freeform or stack auto layout,
+rectangles, ellipses, sizing and one solid fill, carries other layers as opaque
+entities, and keeps identity in `pluginData` with duplicate repair; a native
+layer scenario passed. Paint, text and component semantics remain open.
 
 Carrying every FigCraft-only property as an opaque `preserved_unrenderable`
 extension would give FigCraft lossless self-round-trips with current code but no

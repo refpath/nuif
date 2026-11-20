@@ -393,5 +393,8 @@ and `cargo xtask gate-figcraft` run in `cargo xtask all`; with
 `NUIF_FIGCRAFT_CLI` set, `gate-figcraft` also runs four native scenarios, and a
 macOS CI job installs a pinned, SHA-256-verified `figcraft-cli` release for
 them. Local native runs with `figcraft-cli 0.18.1` passed. A retained hosted CI
-run, permission-cleared real token sheets, and node, component, paint and text
-interchange (`nuif:experiment:figcraft-node-snapshot-adapter`) remain open.
+run and permission-cleared real token sheets remain open. The
+`nuif-figcraft-nodes-0` profile maps FigCraft frames, rectangles and ellipses
+with stack auto layout, sizing and one solid fill, carries other layers
+opaquely, keeps identity in `pluginData` with duplicate repair, and passed a
+native layer scenario; text, component and paint semantics wait on their RFCs.

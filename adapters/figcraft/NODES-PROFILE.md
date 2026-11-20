@@ -1,0 +1,93 @@
+# `nuif-figcraft-nodes-0` FigCraft layer profile
+
+Status: experimental executable profile in `crates/nuif-figcraft` (`nodes`
+module), checked by `cargo xtask gate-figcraft`. Directions: import (layer
+snapshot to NUIF) and export (NUIF to a command plan). Tested host:
+`figcraft-cli 0.18.1`. It covers the subset of FigCraft layers that the
+profile-0 model represents and carries every other layer opaquely, so that
+re-imports refresh the same layers in place.
+
+## Host surfaces
+
+- Snapshot: root layers as returned by `node.get {id}` (one result, an array,
+  or `{"roots": [...]}`). `adapters/figcraft/fixtures/nodes-card.json` is a
+  synthetic snapshot captured from `figcraft-cli 0.18.1`.
+- Plan: `node.set`, `node.create` (with `props` and `pluginData`),
+  `node.reparent`, `node.reorder` and `edit.delete` steps for
+  `figcraft-cli run` or MCP `batch`, applied as one undo step.
+
+## Mapping
+
+| FigCraft | NUIF |
+|---|---|
+| `FRAME` | `Container`; `layout.mode` `vertical`/`horizontal` → `Stack` column/row with `gap`, `padding` and `crossAlign` `min`/`center`/`max`; no auto layout → `Freeform` |
+| `RECTANGLE`, `ELLIPSE` | `Shape(Rectangle)`, `Shape(Ellipse)` |
+| sizing `fixed`, `hug`, `fill` | `Fixed(length)`, `Auto`, `Fill` |
+| `x`, `y` of root layers and children of non-auto-layout frames | authored position |
+| one plain solid fill `#RRGGBB(AA)` | `fill` (8-bit channels, exact in `f32`) |
+| any other layer type (text, instance, component, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+
+An opaque layer's payload is its node JSON without its id, `pluginData` and
+the geometry FigCraft resolves from layout (position, absolute bounds, and
+hug- or fill-sized lengths), so reflowing auto layout does not change it.
+Positions of auto-layout children are resolved by FigCraft and are not
+imported.
+
+## Identity
+
+Each layer's NUIF id is stored in `pluginData["nuif.id"]`. On import the
+recorded correspondence wins, then `pluginData`, then a SHA-256-derived id.
+`pluginData` survives save, reload and branch merge, but duplicate and
+copy-paste copy it verbatim: when several layers claim one id, the recorded or
+lowest-numbered layer keeps it and the others receive new ids. Layers whose id
+was absent, malformed or reassigned are listed in `repaired`, and plans write
+their id. `NodeCorrespondence` is persisted by the caller; `bind_node_results`
+replaces the placeholder ids of created layers with host ids.
+
+## Unsupported and refused
+
+Reported `unsupported` and retained in the host: node opacity, hidden layers,
+rotation, corner radius, strokes, effects, content clipping, blend modes, size
+limits, grid or wrapping auto layout, main-axis distribution, baseline
+alignment, absolute children of auto layout, and fills other than one plain
+solid paint. Plans refuse changes to opaque layers (including renames), kind
+changes, moving a layer to the page, sizing without a FigCraft form for the
+layer (for example `Auto` on a rectangle), stretch alignment, colours that are
+not 8-bit exact, and layers absent from the document unless `retain_unmanaged`
+leaves them or `allow_deletions` deletes them. Every plan is applied to a
+simulated snapshot and re-imported; it is returned only when the re-import
+equals the document.
+
+## Command line
+
+```sh
+nuif figcraft nodes-import --snapshot layers.json --output layers.nuif.json \
+  [--correspondence c.json] [--correspondence-out c2.json] [--report r.json]
+nuif figcraft nodes-plan --document layers.nuif.json --snapshot layers.json \
+  --script script.json --plan plan.json [--correspondence c.json] [--options o.json]
+nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-out c.json
+```
+
+## Limits
+
+16 MiB snapshot and 8,192 layers; duplicate layer ids are refused.
+
+## Evidence
+
+- `crates/nuif-figcraft/src/tests.rs`: import of the captured snapshot with
+  independent expected values and fidelity; identity writes followed by a
+  repair-free re-import and an empty plan; property updates, creation and
+  reordering; duplicate repair; refused opaque-layer changes; refused and
+  opt-in deletion. `crates/nuif-cli/tests/token_commands.rs` checks the
+  command-line wiring.
+- `figcraft-variables-trial` runs a layer scenario against the real
+  `figcraft-cli run`: identity writes, a host edit imported as exactly that
+  change, repair of a designer duplicate, and a NUIF-side addition with
+  reordering followed by an empty plan. Local runs with `figcraft-cli 0.18.1`
+  on macOS passed on 2026-11-20.
+
+## Not covered
+
+Text, components and instances, vector geometry, strokes, effects, corner
+radius, opacity and variable bindings on layers need the visual-property,
+text-font and component RFCs before they can map to neutral semantics.
