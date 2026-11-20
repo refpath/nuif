@@ -211,7 +211,15 @@ version 3); the layer profile maps all but rotation. Proposed RFC 0017 adds
 name-identified linked font faces and text style (envelope version 4), and the
 layer profile maps plain single-style text to `Text` entities with one shared
 linked face per family and style; a native text restyle and caption creation
-passed. Component semantics remain open.
+passed. Proposed RFC 0018 adds component parameters, variants as enum
+configurations over one definition tree, bindings, instance state and a
+deterministic expansion (envelope version 5). The layer profile maps
+standalone components with boolean and text properties and their instances;
+bindings come from the saved file, and the import compares NUIF's expansion
+with the host's materialized children. A native scenario (bindings, identity,
+a property change and a new instance) passed with the expansion equal to the
+host's children. Component sets, instance-swap and slot properties, and
+override and definition plans remain open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px

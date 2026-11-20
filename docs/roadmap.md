@@ -401,5 +401,13 @@ native layer scenario. Proposed RFC 0016 adds entity visibility, group opacity,
 rotation, corner radii, one solid stroke and clipping as envelope version 3;
 layout excludes hidden entities, exporters refuse what they do not map, CPU
 rendering of the other properties is interim (reported and suppressed), and the
-layer profile maps all but rotation. Text and component semantics wait on their
-RFCs.
+layer profile maps all but rotation. Proposed RFC 0017 adds name-identified
+linked font faces and text style as envelope version 4, and the layer profile
+maps plain single-style FigCraft text to them. Proposed RFC 0018 adds component
+parameters, variants as enum configurations over one definition tree,
+bindings, instance parameter values and overrides, and a bounded,
+deterministic expansion that layout and render use, as envelope version 5;
+the layer profile maps standalone components with boolean and text properties
+and their instances, reading bindings from the saved `.figcraft` file because
+`node.get` does not report them. Native text and component scenarios passed.
+Component sets, instance-override plans and rotation remain open.

@@ -1188,15 +1188,15 @@ experiments:
   - id: nuif:experiment:figcraft-node-snapshot-adapter
     status: active
     evidence: [nuif:research:figcraft-interchange-and-adoption, nuif:research:figma-plugin-and-rest-api-as-automation-surface, nuif:research:penpot]
-    implementation: [crates/nuif-figcraft/src/nodes.rs, crates/nuif-figcraft/src/tests.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, crates/nuif-cli/src/token_commands.rs, adapters/figcraft/NODES-PROFILE.md, adapters/figcraft/fixtures/nodes-card.json, rfcs/0017-linked-fonts-and-text-style.md, crates/nuif-core/src/text.rs]
+    implementation: [crates/nuif-figcraft/src/nodes.rs, crates/nuif-figcraft/src/tests.rs, crates/nuif-figcraft/src/bin/figcraft-variables-trial.rs, crates/nuif-cli/src/token_commands.rs, adapters/figcraft/NODES-PROFILE.md, adapters/figcraft/fixtures/nodes-card.json, rfcs/0017-linked-fonts-and-text-style.md, crates/nuif-core/src/text.rs, rfcs/0018-component-parameters-variants-and-instances.md, crates/nuif-core/src/component.rs, crates/nuif-figcraft/src/saved.rs, adapters/figcraft/fixtures/nodes-components.json]
     oracle: normalized-snapshot-roundtrip-and-native-host-trial
     continuation:
       class: profile-design
       blocked_by:
         - proposed RFC 0016 maps visibility opacity corner radius stroke and clipping, but rotation is not converted, CPU rendering of visual properties is interim, and gradients effects and multi-run text stay unsupported or opaque
-        - components have no parameters overrides or materialization and variant modelling conflicts with FigCraft component sets
+        - standalone components and instances map through proposed RFC 0018 with bindings from the saved file, but component sets, instance-swap and slot properties, instance override plans and definition plans are not mapped
         - plain text maps through proposed RFC 0017 linked faces, but node.get does not report vertical alignment case paragraph spacing or OpenType features, so text is approximated, and linked faces have no glyph bytes for layout or rendering
-      next_action: Propose the component RFC that maps FigCraft component sets to parameters, then map components and instances in the layer profile.
+      next_action: Map FigCraft component sets to one component with enum parameters when their variants correspond, then plan instance overrides.
     acceptance:
       - frames auto layout rectangles text and library instances in one synthetic screen map with a fidelity entry for every mapped or excluded property
       - an unchanged re-import yields zero FigCraft steps and one property change yields only that edit at the same FigCraft node id
