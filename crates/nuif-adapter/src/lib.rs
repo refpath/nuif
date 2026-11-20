@@ -1,8 +1,39 @@
 #![doc = "Format-neutral correspondence, fidelity and retained-source contracts."]
 
-use nuif_core::{Document, EntityId, Fidelity};
+use nuif_core::{Document, Entity, EntityId, Fidelity};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// One `unsupported` entry per non-default visual property (RFC 0016) of
+/// `entity`, for exporters whose profile does not map them.
+#[must_use]
+pub fn visual_issues(entity: &Entity) -> Vec<FidelityEntry> {
+    let visual = &entity.authored.visual;
+    [
+        ("visible", !visual.visible),
+        ("opacity", visual.opacity.to_bits() != 1.0_f64.to_bits()),
+        ("rotation", visual.rotation != 0.0),
+        ("corner_radius", !visual.corner_radius.is_zero()),
+        ("stroke", visual.stroke.is_some()),
+        ("clip_content", visual.clip_content),
+    ]
+    .into_iter()
+    .filter(|(_, present)| *present)
+    .map(|(property, _)| FidelityEntry {
+        target: CorrespondenceTarget::Entity { id: entity.id },
+        pointer: format!("/entities/{}/authored/visual/{property}", entity.id),
+        status: Fidelity::Unsupported {
+            reason: format!("visual {property} (RFC 0016) is outside this profile"),
+        },
+    })
+    .collect()
+}
+
+/// [`visual_issues`] for every entity of `document`.
+#[must_use]
+pub fn document_visual_issues(document: &Document) -> Vec<FidelityEntry> {
+    document.entities.values().flat_map(visual_issues).collect()
+}
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]

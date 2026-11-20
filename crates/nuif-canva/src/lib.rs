@@ -328,6 +328,9 @@ pub fn export_page(
             "one or more page children are missing",
         );
     }
+    report
+        .fidelity
+        .extend(nuif_adapter::document_visual_issues(document));
     if !report.is_lossless() {
         return Err(AdapterError::UnsupportedProfile {
             reason: "one or more document properties are outside the bounded Canva page profile"
