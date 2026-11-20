@@ -223,8 +223,10 @@ as one component with an enum parameter per variant property, the first
 variant as definition tree and the others as override sets; `node.get`
 returns set variants and nested instances only as `childCount`, so snapshots
 carry them as separate results that the adapter merges. A native set
-scenario (variant switch, creation from the set) passed. Instance-swap and
-slot properties, and override and definition plans remain open.
+scenario (variant switch, creation from the set) passed. Instance overrides
+are planned with `node.set` on the corresponding materialized child and
+removed with `component.resetOverride`; a native override scenario passed.
+Instance-swap and slot properties and definition plans remain open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px

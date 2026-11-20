@@ -1194,9 +1194,9 @@ experiments:
       class: profile-design
       blocked_by:
         - proposed RFC 0016 maps visibility opacity corner radius stroke and clipping, but rotation is not converted, CPU rendering of visual properties is interim, and gradients effects and multi-run text stay unsupported or opaque
-        - components, fitting component sets and instances map through proposed RFC 0018 with bindings from the saved file, but instance-swap and slot properties, instance override plans and definition plans are not mapped
+        - components, fitting component sets, instances and instance overrides map and plan through proposed RFC 0018 with bindings from the saved file, but instance-swap and slot properties and definition plans are not mapped
         - plain text maps through proposed RFC 0017 linked faces, but node.get does not report vertical alignment case paragraph spacing or OpenType features, so text is approximated, and linked faces have no glyph bytes for layout or rendering
-      next_action: Plan instance overrides on materialized instance children, then map instance-swap properties.
+      next_action: Map instance-swap properties and plan component definition changes, then retain the first hosted figcraft-native CI report.
     acceptance:
       - frames auto layout rectangles text and library instances in one synthetic screen map with a fidelity entry for every mapped or excluded property
       - an unchanged re-import yields zero FigCraft steps and one property change yields only that edit at the same FigCraft node id
