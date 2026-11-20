@@ -954,7 +954,6 @@ fn match_instance_children(
             if has_overrides
                 || child.get("componentProperties") != source.get("componentProperties")
                 || child.get("boundVariables") != source.get("boundVariables")
-                || main_component(child) != main_component(source)
             {
                 return Err("overrides of opaque layers are outside the profile".to_owned());
             }
