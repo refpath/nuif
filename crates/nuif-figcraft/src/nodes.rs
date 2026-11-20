@@ -153,7 +153,7 @@ fn children(node: &Value) -> &[Value] {
 }
 
 fn supported_type(kind: &str) -> bool {
-    matches!(kind, "FRAME" | "RECTANGLE" | "ELLIPSE")
+    matches!(kind, "FRAME" | "SECTION" | "RECTANGLE" | "ELLIPSE")
 }
 
 fn layout_mode(node: &Value) -> &str {
@@ -286,7 +286,7 @@ fn mappable_components(
         out: &mut BTreeSet<String>,
     ) {
         match node_type(node) {
-            "FRAME" => {
+            "FRAME" | "SECTION" => {
                 for child in children(node) {
                     scan(child, in_component, token_of, out);
                 }
@@ -1179,6 +1179,11 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
             .is_some_and(|blend| blend != "normal" && blend != "passThrough"),
         "blend modes are outside profile 0",
     );
+    flag(
+        "sectionContentsHidden",
+        node.get("sectionContentsHidden").and_then(Value::as_bool) == Some(true),
+        "a section whose contents are hidden is a host presentation state",
+    );
     for key in ["minWidth", "maxWidth", "minHeight", "maxHeight"] {
         let present = node.get(key).is_some_and(|value| !value.is_null());
         if present {
@@ -1997,7 +2002,8 @@ pub fn import_nodes_in(
         };
         let mut entity = if mapped {
             let entity_kind = match kind {
-                "FRAME" => EntityKind::Container,
+                // A section is a freeform canvas container.
+                "FRAME" | "SECTION" => EntityKind::Container,
                 "COMPONENT" => EntityKind::Component,
                 "INSTANCE" => EntityKind::Instance {
                     component: main.as_ref().map_or(id, |main| ids[main]),
@@ -2080,7 +2086,7 @@ pub fn import_nodes_in(
                 document.entities.insert(id, entity);
                 continue;
             }
-            if matches!(kind, "FRAME" | "COMPONENT") {
+            if matches!(kind, "FRAME" | "COMPONENT" | "SECTION") {
                 entity.authored.layout = layout_of(node);
             }
             if kind != "TEXT" {
