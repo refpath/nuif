@@ -238,6 +238,17 @@ instance values and refuse bindings whose layer does not show the default. A
 native definition scenario passed. Slot properties and variant edits remain
 open.
 
+A read-only dry run on a copy of a private production design-system file
+(about 10,700 layers, 89 component sets, 1,364 instances; no data retained in
+the repository) imported and planned without error once opaque layers were
+fingerprinted, but mapped little of the file: 15 of 89 sets, 114 instances
+and few text layers. Nearly all text binds properties to variables
+(`boundVariables`, about 1,900 layers) or uses named text styles (`styles`
+and `textStyleRanges`, about 1,700), which the profile does not map, and sets
+whose variants contain such text cannot be shown to correspond. Variable
+bindings on layer properties and named styles are therefore the next
+coverage step; they need a token-binding contract in the core model.
+
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
 lines are 32 px) and centres the line box. `node.get` does not report

@@ -413,4 +413,7 @@ and their instances, reading bindings from the saved `.figcraft` file because
 correspond as one component with enum parameters. Native text, component and
 set scenarios passed, including planned instance overrides and instance
 swaps and property definitions, and right-angle rotations convert exactly.
-Slot properties, variant edits and other rotation angles remain open.
+A read-only dry run on a production design-system file showed that variable
+bindings on layer properties and named styles block most real layers; they
+are the next step, followed by slot properties, variant edits and other
+rotation angles.
