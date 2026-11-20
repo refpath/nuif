@@ -14,6 +14,13 @@ Core parameter classes: boolean, number, string/text, enum, token reference, ass
 
 Variants are named parameter configurations, not duplicate component definitions.
 
+Proposed RFC 0018 makes this executable at envelope version 5: boolean,
+text, enum and component parameters; variants as enum configurations whose
+overrides apply to one definition tree; bindings from definition entities
+to parameters; instance parameter values and overrides addressed by
+definition paths; and a deterministic, bounded expansion that evaluation
+uses to lay out and paint instances.
+
 Composition supports references to external NUIF libraries and ordered override layers. Themes and brands SHOULD be expressed as token/layer opinions rather than destructive copies.
 
 DTCG-compatible design tokens are the default token interchange representation. NUIF bindings add stable token identity and resolved context values.
