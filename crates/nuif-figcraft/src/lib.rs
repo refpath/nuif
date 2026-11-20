@@ -54,7 +54,7 @@ pub use nodes::{
     NUIF_ID_KEY, NodeContext, NodeCorrespondence, NodePlan, NodeSnapshot, OPAQUE_NAMESPACE,
     UNOBSERVED_TEXT_PROPERTIES, VariablesContext, bind_node_results, complete_snapshot,
     face_asset_id, import_nodes, import_nodes_in, import_nodes_with, parse_node_snapshot,
-    plan_nodes, plan_nodes_with, simulate_node_plan,
+    plan_nodes, plan_nodes_in, plan_nodes_with, simulate_node_plan,
 };
 pub use saved::{
     MAX_SAVED_ARCHIVE_BYTES, MAX_SAVED_DOCUMENT_BYTES, SAVED_DOCUMENT_VERSION, SavedSupplement,

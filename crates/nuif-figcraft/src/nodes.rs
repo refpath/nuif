@@ -2397,6 +2397,122 @@ const fn bind_field(property: nuif_core::BoundProperty) -> &'static str {
     }
 }
 
+/// Token-bound properties carried by one `node.set` key.
+fn bound_by_key(key: &str, text: bool) -> &'static [nuif_core::BoundProperty] {
+    use nuif_core::BoundProperty as Bound;
+    match key {
+        "fills" if text => &[Bound::TextColor],
+        "fills" => &[Bound::Fill],
+        "strokes" | "strokeWeight" | "strokeAlign" => &[Bound::StrokeColor, Bound::StrokeWidth],
+        "cornerRadius" => &[Bound::CornerRadius],
+        "opacity" => &[Bound::Opacity],
+        "visible" => &[Bound::Visible],
+        "gap" => &[Bound::Gap],
+        "padding" => &[
+            Bound::PaddingTop,
+            Bound::PaddingRight,
+            Bound::PaddingBottom,
+            Bound::PaddingLeft,
+        ],
+        "width" | "sizingH" => &[Bound::Width],
+        "height" | "sizingV" => &[Bound::Height],
+        "fontSize" => &[Bound::FontSize],
+        "lineHeight" => &[Bound::LineHeight],
+        "letterSpacing" => &[Bound::LetterSpacing],
+        "characters" => &[Bound::TextContent],
+        _ => &[],
+    }
+}
+
+/// `variable.bind` steps that turn `present` bindings into `wanted`, binding
+/// `rewritten` properties again; paired paddings bound to one variable use
+/// `paddingHorizontal` and `paddingVertical`.
+fn bind_steps(
+    target: &Value,
+    wanted: &BTreeMap<nuif_core::BoundProperty, EntityId>,
+    present: &BTreeMap<nuif_core::BoundProperty, EntityId>,
+    rewritten: &BTreeSet<nuif_core::BoundProperty>,
+    variable_of: &BTreeMap<EntityId, String>,
+    pointer: &str,
+) -> Result<Vec<CommandStep>, AdapterError> {
+    use nuif_core::BoundProperty as Bound;
+    let mut binds: BTreeMap<Bound, Option<&str>> = BTreeMap::new();
+    for (property, token) in wanted {
+        if present.get(property) != Some(token) || rewritten.contains(property) {
+            let variable = variable_of.get(token).ok_or_else(|| {
+                AdapterError::UnsupportedDocument(format!(
+                    "{pointer}: token {token} has no FigCraft variable"
+                ))
+            })?;
+            binds.insert(*property, Some(variable.as_str()));
+        }
+    }
+    for property in present.keys() {
+        if !wanted.contains_key(property) {
+            binds.insert(*property, None);
+        }
+    }
+    let mut steps = Vec::new();
+    let mut push = |field: &str, variable: Option<&str>| {
+        steps.push(CommandStep {
+            command: "variable.bind".to_owned(),
+            params: json!({"ids": [target], "field": field, "variable": variable}),
+            name: None,
+        });
+    };
+    for (first, second, field) in [
+        (Bound::PaddingLeft, Bound::PaddingRight, "paddingHorizontal"),
+        (Bound::PaddingTop, Bound::PaddingBottom, "paddingVertical"),
+    ] {
+        if let (Some(left), Some(right)) = (binds.get(&first), binds.get(&second))
+            && left == right
+        {
+            push(field, *left);
+            binds.remove(&first);
+            binds.remove(&second);
+        }
+    }
+    for (property, variable) in binds {
+        push(bind_field(property), variable);
+    }
+    Ok(steps)
+}
+
+/// `boundVariables` after `variable.bind` sets or clears one field; a
+/// per-side padding splits a paired binding.
+fn rebind(node: &mut Value, field: &str, variable: &Value) {
+    let Some(object) = node.as_object_mut() else {
+        return;
+    };
+    let bound = object.entry("boundVariables").or_insert_with(|| json!({}));
+    let Some(bound) = bound.as_object_mut() else {
+        return;
+    };
+    let pairs = [
+        ("paddingHorizontal", "paddingLeft", "paddingRight"),
+        ("paddingVertical", "paddingTop", "paddingBottom"),
+    ];
+    for (pair, first, second) in pairs {
+        if field == pair {
+            bound.remove(first);
+            bound.remove(second);
+        } else if (field == first || field == second)
+            && let Some(shared) = bound.remove(pair)
+        {
+            bound.insert(first.to_owned(), shared.clone());
+            bound.insert(second.to_owned(), shared);
+        }
+    }
+    if variable.is_null() {
+        bound.remove(field);
+    } else {
+        bound.insert(field.to_owned(), variable.clone());
+    }
+    if bound.is_empty() {
+        object.remove("boundVariables");
+    }
+}
+
 /// Kinds that hug their content: frames, components and instances.
 const fn is_frame_like(kind: &EntityKind) -> bool {
     matches!(
@@ -2936,10 +3052,6 @@ pub fn plan_nodes(
 /// As [`plan_nodes`]; also rejects changes to component definitions and
 /// bindings, instance overrides, component swaps, and structure changes
 /// inside components.
-#[expect(
-    clippy::too_many_lines,
-    reason = "plan stages stay together so each refusal is auditable"
-)]
 pub fn plan_nodes_with(
     document: &Document,
     snapshot: &NodeSnapshot,
@@ -2947,9 +3059,65 @@ pub fn plan_nodes_with(
     options: &HostOptions,
     supplement: Option<&SavedSupplement>,
 ) -> Result<NodePlan, AdapterError> {
+    plan_nodes_in(
+        document,
+        snapshot,
+        correspondence,
+        options,
+        NodeContext {
+            supplement,
+            variables: None,
+        },
+    )
+}
+
+/// [`plan_nodes_with`] with variables: token bindings are written with
+/// `variable.bind`. The document's tokens must equal the host's variables
+/// (plan and apply variables first), and variable modes are read-only.
+///
+/// # Errors
+///
+/// As [`plan_nodes_with`]; also rejects token or mode differences and
+/// bindings to tokens without a host variable.
+#[expect(
+    clippy::too_many_lines,
+    reason = "plan stages stay together so each refusal is auditable"
+)]
+pub fn plan_nodes_in(
+    document: &Document,
+    snapshot: &NodeSnapshot,
+    correspondence: &NodeCorrespondence,
+    options: &HostOptions,
+    context: NodeContext<'_>,
+) -> Result<NodePlan, AdapterError> {
+    let supplement = context.supplement;
     let completed = complete_snapshot(snapshot);
     let snapshot = &completed;
-    let current = import_nodes_with(snapshot, correspondence, supplement)?;
+    let current = import_nodes_in(snapshot, correspondence, context)?;
+    if current.document.tokens != document.tokens
+        || current.document.token_collections != document.token_collections
+    {
+        return Err(AdapterError::UnsupportedDocument(
+            "the document's tokens differ from the host's variables; plan and apply the variables first"
+                .to_owned(),
+        ));
+    }
+    if current.document.token_mode_selections != document.token_mode_selections {
+        return Err(AdapterError::UnsupportedDocument(format!(
+            "variable modes are read-only in {NODES_PROFILE_NAME}"
+        )));
+    }
+    let variable_of: BTreeMap<EntityId, String> = context
+        .variables
+        .map(|variables| {
+            variables
+                .correspondence
+                .variables
+                .iter()
+                .map(|(variable, token)| (*token, variable.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     let host_of: BTreeMap<EntityId, String> = current
         .correspondence
         .nodes
@@ -3192,6 +3360,13 @@ pub fn plan_nodes_with(
                         changed.insert(key, value);
                     }
                 }
+                // A literal write detaches a host binding, so the bindings
+                // it carries are bound again after it.
+                let rewritten: BTreeSet<nuif_core::BoundProperty> = changed
+                    .keys()
+                    .flat_map(|key| bound_by_key(key, entity.kind == EntityKind::Text))
+                    .copied()
+                    .collect();
                 if !changed.is_empty() {
                     changed.insert("ids".to_owned(), json!([host_ref(&host)]));
                     steps.push(CommandStep {
@@ -3200,6 +3375,14 @@ pub fn plan_nodes_with(
                         name: None,
                     });
                 }
+                steps.extend(bind_steps(
+                    &host_ref(&host),
+                    &entity.authored.token_bindings,
+                    &existing.authored.token_bindings,
+                    &rewritten,
+                    &variable_of,
+                    &pointer,
+                )?);
             }
         } else {
             if inside_component(document, parent) {
@@ -3291,6 +3474,14 @@ pub fn plan_nodes_with(
                 params,
                 name: Some(name.clone()),
             });
+            steps.extend(bind_steps(
+                &json!({"$ref": name}),
+                &entity.authored.token_bindings,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &variable_of,
+                &pointer,
+            )?);
             planned.nodes.insert(placeholder, id);
             references.insert(id, json!({"$ref": name}));
         }
@@ -3302,7 +3493,11 @@ pub fn plan_nodes_with(
     steps.append(&mut deferred);
     // Child order, against the order the steps above produce.
     let simulated = simulate(snapshot, &steps, &created)?;
-    let ordering = import_nodes_with(&simulated, &planned, planned_supplement.as_ref())?;
+    let planned_context = NodeContext {
+        supplement: planned_supplement.as_ref(),
+        variables: context.variables,
+    };
+    let ordering = import_nodes_in(&simulated, &planned, planned_context)?;
     for (id, entity) in &document.entities {
         let Some(observed) = ordering.document.entities.get(id) else {
             continue;
@@ -3330,7 +3525,7 @@ pub fn plan_nodes_with(
     }
 
     let simulated = simulate(snapshot, &steps, &created)?;
-    let reimported = import_nodes_with(&simulated, &planned, planned_supplement.as_ref())?;
+    let reimported = import_nodes_in(&simulated, &planned, planned_context)?;
     let mut observed = reimported.document.clone();
     if options.retain_unmanaged {
         observed
@@ -4139,6 +4334,18 @@ fn simulate(
                     if let Some(root) = tracked {
                         track_overrides(node, params, root);
                     }
+                }
+            }
+            "variable.bind" => {
+                let field = params
+                    .get("field")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                let variable = params.get("variable").cloned().unwrap_or(Value::Null);
+                for id in &ids {
+                    let path = find_path(&roots, id).ok_or_else(|| fail(index))?;
+                    let node = node_at(&mut roots, &path).ok_or_else(|| fail(index))?;
+                    rebind(node, field, &variable);
                 }
             }
             "component.addProperty" | "component.deleteProperty" | "component.editProperty" => {

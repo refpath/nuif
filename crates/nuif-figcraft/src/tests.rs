@@ -2388,3 +2388,157 @@ fn bindings_that_disagree_with_the_host_are_kept_as_extensions() {
     assert!(card.authored.token_bindings.is_empty());
     assert!(card.extensions.0.contains_key(BINDINGS_NAMESPACE));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks rebinding, unbinding, rewriting, creation and refusals"
+)]
+fn token_binding_plans_bind_unbind_and_rebind() {
+    use nuif_core::BoundProperty;
+    let (snapshot, supplement, variables) = bound_fixture();
+    let context = NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&variables),
+    };
+    let first = import_nodes_in(&snapshot, &NodeCorrespondence::default(), context).unwrap();
+    let identity = plan_nodes_in(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+        context,
+    )
+    .unwrap();
+    assert!(identity.steps.iter().all(|step| step.command == "node.set"));
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current = import_nodes_in(&host, &NodeCorrespondence::default(), context).unwrap();
+    assert_eq!(current.document, first.document);
+    let token = |name: &str| {
+        current
+            .document
+            .tokens
+            .values()
+            .find(|token| token.name == name)
+            .unwrap()
+            .id
+    };
+    let plan_for = |document: &Document| {
+        plan_nodes_in(
+            document,
+            &host,
+            &current.correspondence,
+            &HostOptions::default(),
+            context,
+        )
+    };
+    let commands = |plan: &NodePlan| -> Vec<(String, Value)> {
+        plan.steps
+            .iter()
+            .map(|step| {
+                (
+                    step.command.clone(),
+                    step.params.get("field").cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect()
+    };
+    let card = entity_named(&current.document, "Card").id;
+
+    // Rebind the fill to another token: its literal, then the binding.
+    let mut rebound = current.document.clone();
+    rebound
+        .entities
+        .get_mut(&card)
+        .unwrap()
+        .authored
+        .token_bindings
+        .insert(BoundProperty::Fill, token("ink"));
+    rebound.refresh_token_bindings();
+    let plan = plan_for(&rebound).unwrap();
+    assert_eq!(
+        commands(&plan),
+        [
+            ("node.set".to_owned(), Value::Null),
+            ("variable.bind".to_owned(), json!("fill")),
+        ]
+    );
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let reread = import_nodes_in(&after, &plan.planned_correspondence, context).unwrap();
+    assert_eq!(reread.document, rebound);
+
+    // Unbind the gap: the literal stays.
+    let mut unbound = current.document.clone();
+    unbound
+        .entities
+        .get_mut(&card)
+        .unwrap()
+        .authored
+        .token_bindings
+        .remove(&BoundProperty::Gap);
+    let plan = plan_for(&unbound).unwrap();
+    assert_eq!(
+        commands(&plan),
+        [("variable.bind".to_owned(), json!("gap"))]
+    );
+    assert_eq!(plan.steps[0].params["variable"], Value::Null);
+
+    // Writing the unbound top padding rewrites the padding, so the bound
+    // horizontal padding is bound again.
+    let mut padded = current.document.clone();
+    padded
+        .entities
+        .get_mut(&card)
+        .unwrap()
+        .authored
+        .layout
+        .padding
+        .top = 4.0;
+    let plan = plan_for(&padded).unwrap();
+    assert_eq!(
+        commands(&plan),
+        [
+            ("node.set".to_owned(), Value::Null),
+            ("variable.bind".to_owned(), json!("paddingHorizontal")),
+        ]
+    );
+    let after = simulate_node_plan(&host, &plan).unwrap();
+    let reread = import_nodes_in(&after, &plan.planned_correspondence, context).unwrap();
+    assert_eq!(reread.document, padded);
+
+    // A new bound rectangle.
+    let mut created = current.document.clone();
+    let chip = EntityId::new(3_030);
+    let mut entity = nuif_core::Entity::new(
+        chip,
+        nuif_core::EntityKind::Shape(nuif_core::ShapeKind::Rectangle),
+    );
+    entity.name = Some("Chip".to_owned());
+    entity.authored.width = nuif_core::SizeIntent::Fixed(10.0);
+    entity.authored.height = nuif_core::SizeIntent::Fixed(10.0);
+    entity
+        .authored
+        .token_bindings
+        .insert(BoundProperty::Fill, token("surface"));
+    created.entities.insert(chip, entity);
+    created.roots.push(chip);
+    created.refresh_token_bindings();
+    let plan = plan_for(&created).unwrap();
+    assert_eq!(
+        commands(&plan),
+        [
+            ("node.create".to_owned(), Value::Null),
+            ("variable.bind".to_owned(), json!("fill")),
+        ]
+    );
+
+    // Token values and variable modes belong to other plans.
+    let mut retoned = current.document.clone();
+    retoned.tokens.get_mut(&token("space")).unwrap().value = nuif_core::PropertyValue::Real(9.0);
+    retoned.refresh_token_bindings();
+    assert!(format!("{}", plan_for(&retoned).unwrap_err()).contains("variables first"));
+    let mut remoded = current.document.clone();
+    remoded.token_mode_selections.clear();
+    remoded.refresh_token_bindings();
+    assert!(format!("{}", plan_for(&remoded).unwrap_err()).contains("modes are read-only"));
+}
