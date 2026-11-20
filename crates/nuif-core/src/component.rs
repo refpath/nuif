@@ -161,7 +161,40 @@ impl OverrideValue {
         }
     }
 
+    /// Token-bound properties (RFC 0019) this override replaces.
+    #[must_use]
+    pub const fn bound_properties(&self) -> &'static [super::BoundProperty] {
+        use super::BoundProperty as Bound;
+        match self {
+            Self::Fill(_) => &[Bound::Fill],
+            Self::Visible(_) => &[Bound::Visible],
+            Self::Opacity(_) => &[Bound::Opacity],
+            Self::CornerRadius(_) => &[Bound::CornerRadius],
+            Self::Stroke(_) => &[Bound::StrokeColor, Bound::StrokeWidth],
+            Self::Width(_) => &[Bound::Width],
+            Self::Height(_) => &[Bound::Height],
+            Self::Layout(_) => &[
+                Bound::Gap,
+                Bound::PaddingTop,
+                Bound::PaddingRight,
+                Bound::PaddingBottom,
+                Bound::PaddingLeft,
+            ],
+            Self::Text(_) => &[
+                Bound::TextColor,
+                Bound::FontSize,
+                Bound::LineHeight,
+                Bound::LetterSpacing,
+                Bound::TextContent,
+            ],
+            Self::Rotation(_) | Self::ClipContent(_) | Self::Component(_) => &[],
+        }
+    }
+
     fn apply(&self, entity: &mut Entity) {
+        for property in self.bound_properties() {
+            entity.authored.token_bindings.remove(property);
+        }
         let authored = &mut entity.authored;
         match self {
             Self::Fill(value) => authored.fill = *value,
@@ -925,6 +958,10 @@ impl Expander<'_> {
             match (field, values.get(name)) {
                 (BindingField::Visible, Some(ParameterValue::Boolean(value))) => {
                     entity.authored.visual.visible = *value;
+                    entity
+                        .authored
+                        .token_bindings
+                        .remove(&super::BoundProperty::Visible);
                     forwarded.push(Override {
                         path: Vec::new(),
                         value: OverrideValue::Visible(*value),
@@ -934,6 +971,10 @@ impl Expander<'_> {
                     if let Some(text) = &mut entity.authored.text {
                         text.content.clone_from(value);
                     }
+                    entity
+                        .authored
+                        .token_bindings
+                        .remove(&super::BoundProperty::TextContent);
                 }
                 (BindingField::Component, Some(ParameterValue::Component(value))) => {
                     if let EntityKind::Instance { component } = &mut entity.kind {
@@ -1060,6 +1101,8 @@ pub fn expand_instances(document: &Document) -> Result<Expansion, ExpansionError
         let state = entity.authored.instance.clone().unwrap_or_default();
         expander.instance(entity, component, &state, &[], &[])?;
     }
+    // Materialized entities resolve their token bindings in their own modes.
+    expander.output.refresh_token_bindings();
     Ok(Expansion {
         document: expander.output,
         origins: expander.origins,

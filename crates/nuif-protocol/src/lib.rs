@@ -2,8 +2,8 @@
 
 use nuif_codec::canonical_hash;
 use nuif_core::{
-    Asset, AssetId, BindingField, Color, ComponentDefinition, CornerRadii, Document, Entity,
-    EntityId, ExtensionDeclarations, Extensions, GridPlacement, ImagePaint, InstanceState,
+    Asset, AssetId, BindingField, BoundProperty, Color, ComponentDefinition, CornerRadii, Document,
+    Entity, EntityId, ExtensionDeclarations, Extensions, GridPlacement, ImagePaint, InstanceState,
     LayoutStyle, OpaquePayload, Point, PropertyValue, Relation, ResourceDigest, Severity,
     SizeIntent, Stroke, TextContent, Token, TokenCollection, VisualProperties, validate,
 };
@@ -94,6 +94,13 @@ pub enum Operation {
     SetInstanceState {
         entity: EntityId,
         value: Option<InstanceState>,
+    },
+    /// Binds a property to a token, or unbinds it (RFC 0019). The literal
+    /// follows the token when the patch is applied.
+    SetTokenBinding {
+        entity: EntityId,
+        property: BoundProperty,
+        token: Option<EntityId>,
     },
     SetAsset {
         asset: Asset,
@@ -354,6 +361,72 @@ pub enum ApplyError {
     InvalidResult { codes: Vec<String> },
 }
 
+/// Operations that put back the literals a token-binding refresh changed.
+fn restore_literals(
+    entity: EntityId,
+    before: &nuif_core::AuthoredProperties,
+    after: &nuif_core::AuthoredProperties,
+    out: &mut Vec<Operation>,
+) {
+    if before.fill != after.fill {
+        out.push(Operation::SetFill {
+            entity,
+            value: before.fill,
+        });
+    }
+    if before.layout != after.layout {
+        out.push(Operation::SetLayout {
+            entity,
+            value: before.layout.clone(),
+        });
+    }
+    if before.text != after.text {
+        out.push(Operation::SetText {
+            entity,
+            value: before.text.clone(),
+        });
+    }
+    if before.width != after.width {
+        out.push(Operation::SetSize {
+            entity,
+            axis: Axis::Horizontal,
+            value: before.width.clone(),
+        });
+    }
+    if before.height != after.height {
+        out.push(Operation::SetSize {
+            entity,
+            axis: Axis::Vertical,
+            value: before.height.clone(),
+        });
+    }
+    let (old, new) = (&before.visual, &after.visual);
+    if old.visible != new.visible {
+        out.push(Operation::SetVisual {
+            entity,
+            value: VisualValue::Visible(old.visible),
+        });
+    }
+    if old.opacity.to_bits() != new.opacity.to_bits() {
+        out.push(Operation::SetVisual {
+            entity,
+            value: VisualValue::Opacity(old.opacity),
+        });
+    }
+    if old.corner_radius != new.corner_radius {
+        out.push(Operation::SetVisual {
+            entity,
+            value: VisualValue::CornerRadius(old.corner_radius),
+        });
+    }
+    if old.stroke != new.stroke {
+        out.push(Operation::SetVisual {
+            entity,
+            value: VisualValue::Stroke(old.stroke),
+        });
+    }
+}
+
 /// Applies the complete patch atomically. A failure leaves `document` unchanged.
 ///
 /// # Errors
@@ -412,6 +485,31 @@ pub fn apply_patch_with_inverse(
         });
     }
 
+    // RFC 0019: bound properties follow their tokens in the entity's modes.
+    // The refresh is the last forward step, so its undo is the first inverse
+    // transaction.
+    let bound_before: BTreeMap<EntityId, nuif_core::AuthoredProperties> = candidate
+        .entities
+        .values()
+        .filter(|entity| !entity.authored.token_bindings.is_empty())
+        .map(|entity| (entity.id, entity.authored.clone()))
+        .collect();
+    candidate.refresh_token_bindings();
+    let mut restore = Vec::new();
+    for (id, before) in &bound_before {
+        if let Some(after) = candidate.entities.get(id) {
+            restore_literals(*id, before, &after.authored, &mut restore);
+        }
+    }
+    if !restore.is_empty() {
+        inverse_transactions.push(Transaction {
+            id: patch
+                .transactions
+                .last()
+                .map_or(0, |transaction| transaction.id),
+            operations: restore,
+        });
+    }
     candidate.normalize_schema_version();
     let errors = validate(&candidate)
         .into_iter()
@@ -671,6 +769,25 @@ fn apply_operation(
             Ok(Operation::SetInstanceState {
                 entity: *entity,
                 value: std::mem::replace(&mut item.authored.instance, value.clone()),
+            })
+        }
+        Operation::SetTokenBinding {
+            entity,
+            property,
+            token,
+        } => {
+            let item = document
+                .entities
+                .get_mut(entity)
+                .ok_or(ApplyError::EntityMissing { entity: *entity })?;
+            let previous = match token {
+                Some(token) => item.authored.token_bindings.insert(*property, *token),
+                None => item.authored.token_bindings.remove(property),
+            };
+            Ok(Operation::SetTokenBinding {
+                entity: *entity,
+                property: *property,
+                token: previous,
             })
         }
         Operation::SetTokenCollection { collection } => Ok(document

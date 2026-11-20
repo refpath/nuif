@@ -63,3 +63,38 @@ fn exporters_refuse_component_definitions() {
     );
     assert!(checked >= 1);
 }
+
+#[test]
+fn exporters_refuse_token_bindings() {
+    let mut document = nuif_testing::responsive_card_fixture();
+    assert!(nuif_html::export_v0_document(&document).is_ok());
+    let token = nuif_core::EntityId::new(0x7070);
+    document.tokens.insert(
+        token,
+        nuif_core::Token {
+            id: token,
+            name: "gap".to_owned(),
+            value: nuif_core::PropertyValue::Real(4.0),
+        },
+    );
+    let entity = document
+        .entities
+        .values()
+        .find(|entity| entity.kind == EntityKind::Surface)
+        .unwrap()
+        .id;
+    document
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .authored
+        .token_bindings
+        .insert(nuif_core::BoundProperty::Gap, token);
+    document.refresh_token_bindings();
+    document.normalize_schema_version();
+    let message = format!(
+        "{:?}",
+        nuif_html::export_v0_document(&document).expect_err("refused")
+    );
+    assert!(message.contains("RFC 0019"), "{message}");
+}

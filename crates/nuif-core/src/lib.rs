@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+mod binding;
 mod component;
 mod text;
 mod tokens;
 mod visual;
+pub use binding::*;
 pub use component::*;
 pub use text::*;
 pub use tokens::*;
@@ -383,6 +385,9 @@ pub struct AuthoredProperties {
     /// Parameter values and overrides; only on `Instance` entities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<InstanceState>,
+    /// Properties whose values tokens supply (RFC 0019, envelope version 6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub token_bindings: BTreeMap<BoundProperty, EntityId>,
 }
 
 impl Default for AuthoredProperties {
@@ -402,6 +407,7 @@ impl Default for AuthoredProperties {
             component: None,
             bindings: BTreeMap::new(),
             instance: None,
+            token_bindings: BTreeMap::new(),
         }
     }
 }
@@ -1637,6 +1643,7 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
     }
     validate_token_collections(document, &mut diagnostics);
     validate_components(document, &mut diagnostics);
+    validate_token_bindings(document, &mut diagnostics);
 
     let mut parents = BTreeMap::new();
     let mut root_set = BTreeSet::new();

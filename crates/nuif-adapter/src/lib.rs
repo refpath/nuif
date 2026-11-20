@@ -57,13 +57,39 @@ pub fn component_issues(entity: &Entity) -> Vec<FidelityEntry> {
     .collect()
 }
 
-/// [`component_issues`] for every entity of `document`.
+/// One `unsupported` entry per token binding (RFC 0019), for exporters whose
+/// profile writes literal values only.
+#[must_use]
+pub fn token_binding_issues(entity: &Entity) -> Vec<FidelityEntry> {
+    entity
+        .authored
+        .token_bindings
+        .keys()
+        .map(|property| FidelityEntry {
+            target: CorrespondenceTarget::Entity { id: entity.id },
+            pointer: format!(
+                "/entities/{}/authored/token_bindings/{property:?}",
+                entity.id
+            ),
+            status: Fidelity::Unsupported {
+                reason: "token bindings (RFC 0019) are outside this profile".to_owned(),
+            },
+        })
+        .collect()
+}
+
+/// [`component_issues`] and [`token_binding_issues`] for every entity of
+/// `document`.
 #[must_use]
 pub fn document_component_issues(document: &Document) -> Vec<FidelityEntry> {
     document
         .entities
         .values()
-        .flat_map(component_issues)
+        .flat_map(|entity| {
+            let mut issues = component_issues(entity);
+            issues.extend(token_binding_issues(entity));
+            issues
+        })
         .collect()
 }
 

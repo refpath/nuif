@@ -119,6 +119,10 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `TEXT_LINE_HEIGHT_RULE_INVALID` | error | text | model validation | A percent line-height rule is non-finite or not positive (RFC 0017). |
 | `TEXT_METRICS_INVALID` | error | text | model validation | Text size or line height is not finite and positive. |
 | `TEXT_WRAP_NOT_EVALUATED` | warning | text | layout evaluation | Word wrapping is stored but evaluated without soft breaks (RFC 0017). |
+| `TOKEN_BINDING_MISSING` | error | token | model validation | A token binding names a token that does not exist or whose alias chain does not resolve (RFC 0019). |
+| `TOKEN_BINDING_STALE` | error | token | model validation | A bound property's literal differs from its token's value in the entity's modes; writers refresh bindings (RFC 0019). |
+| `TOKEN_BINDING_TARGET_INVALID` | error | token | model validation | An entity cannot carry the bound property, such as a text property without text or a stroke property without a stroke (RFC 0019). |
+| `TOKEN_BINDING_TYPE_MISMATCH` | error | token | model validation | A bound token's value does not have the type the property needs (RFC 0019). |
 | `TRIAL_APPLY_FAILED` | error | harness | conformance trial | A generated semantic patch failed atomic application. |
 | `TRIAL_CBOR_ENCODE_FAILED` | error | harness | conformance trial | The trial document could not be encoded as deterministic CBOR. |
 | `TRIAL_CBOR_FIXPOINT_FAILED` | error | harness | conformance trial | Deterministic CBOR did not reach an exact decode-encode fixpoint. |

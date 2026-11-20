@@ -833,6 +833,7 @@ fn validate_proposed_operation(
         | Operation::SetComponentDefinition { .. }
         | Operation::SetBindings { .. }
         | Operation::SetInstanceState { .. }
+        | Operation::SetTokenBinding { .. }
         | Operation::SetExtension { .. }
         | Operation::RemoveExtension { .. }
         | Operation::SetUnknownPayload { .. }

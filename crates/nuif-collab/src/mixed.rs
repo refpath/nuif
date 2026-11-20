@@ -317,6 +317,7 @@ fn property_entity(operation: &Operation) -> Option<EntityId> {
         | Operation::SetComponentDefinition { entity, .. }
         | Operation::SetBindings { entity, .. }
         | Operation::SetInstanceState { entity, .. }
+        | Operation::SetTokenBinding { entity, .. }
         | Operation::SetValue { entity, .. }
         | Operation::RemoveValue { entity, .. }
         | Operation::SetExtension { entity, .. }

@@ -621,6 +621,9 @@ pub(crate) fn register_key(operation: &Operation) -> Result<RegisterKey, Collabo
         }
         Operation::SetBindings { entity, .. } => entity_key(*entity, "/authored/bindings"),
         Operation::SetInstanceState { entity, .. } => entity_key(*entity, "/authored/instance"),
+        Operation::SetTokenBinding {
+            entity, property, ..
+        } => entity_key(*entity, &format!("/authored/token_bindings/{property:?}")),
         Operation::Insert { .. }
         | Operation::Remove { .. }
         | Operation::Move { .. }
@@ -667,6 +670,7 @@ fn operation_name(operation: &Operation) -> &'static str {
         Operation::SetComponentDefinition { .. } => "set_component_definition",
         Operation::SetBindings { .. } => "set_bindings",
         Operation::SetInstanceState { .. } => "set_instance_state",
+        Operation::SetTokenBinding { .. } => "set_token_binding",
         Operation::SetAsset { .. } => "set_asset",
         Operation::RemoveAsset { .. } => "remove_asset",
         Operation::BindAssetResource { .. } => "bind_asset_resource",
