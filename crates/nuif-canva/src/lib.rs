@@ -331,6 +331,9 @@ pub fn export_page(
     report
         .fidelity
         .extend(nuif_adapter::document_visual_issues(document));
+    report
+        .fidelity
+        .extend(nuif_adapter::document_component_issues(document));
     if !report.is_lossless() {
         return Err(AdapterError::UnsupportedProfile {
             reason: "one or more document properties are outside the bounded Canva page profile"

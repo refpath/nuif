@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+mod component;
 mod text;
 mod tokens;
 mod visual;
+pub use component::*;
 pub use text::*;
 pub use tokens::*;
 pub use visual::*;
@@ -371,6 +373,16 @@ pub struct AuthoredProperties {
     /// Visual properties (RFC 0016, envelope version 3).
     #[serde(default, skip_serializing_if = "VisualProperties::is_default")]
     pub visual: VisualProperties,
+    /// Parameters and variants; only on `Component` entities (RFC 0018,
+    /// envelope version 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentDefinition>,
+    /// Properties that follow a parameter of the enclosing component.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<BindingField, String>,
+    /// Parameter values and overrides; only on `Instance` entities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<InstanceState>,
 }
 
 impl Default for AuthoredProperties {
@@ -387,6 +399,9 @@ impl Default for AuthoredProperties {
             responsive: Vec::new(),
             values: BTreeMap::new(),
             visual: VisualProperties::default(),
+            component: None,
+            bindings: BTreeMap::new(),
+            instance: None,
         }
     }
 }
@@ -1621,6 +1636,7 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
         );
     }
     validate_token_collections(document, &mut diagnostics);
+    validate_components(document, &mut diagnostics);
 
     let mut parents = BTreeMap::new();
     let mut root_set = BTreeSet::new();

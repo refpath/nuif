@@ -2918,6 +2918,7 @@ version = "0.0.1"
 dependencies = [
  "nuif-codec",
  "nuif-core",
+ "nuif-layout",
  "serde",
  "thiserror 2.0.21",
 ]

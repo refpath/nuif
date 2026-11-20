@@ -300,6 +300,19 @@ pub fn build_scene_with_resources<'a>(
         image_surfaces: BTreeMap::new(),
     };
     let mut image_cache = ImageSurfaceCache::default();
+    // RFC 0018: draw the materialized subtrees that layout evaluated.
+    let expanded;
+    let document = if nuif_core::uses_components(document) {
+        match nuif_core::expand_instances(document) {
+            Ok(expansion) => {
+                expanded = expansion.document;
+                &expanded
+            }
+            Err(_) => document,
+        }
+    } else {
+        document
+    };
     for namespace in document.extensions.0.keys() {
         scene.fidelity.push(RenderFidelity {
             entity: None,
@@ -337,7 +350,22 @@ pub fn build_scene_with_resources<'a>(
                 &mut image_cache,
             )?;
         } else {
-            lower_entity_visual(&mut scene, *id, &entity.kind, rect, entity.authored.fill);
+            let materialized = matches!(
+                entity.kind,
+                EntityKind::Instance { component }
+                    if document
+                        .entities
+                        .get(&component)
+                        .is_some_and(|definition| definition.authored.component.is_some())
+            );
+            lower_entity_visual(
+                &mut scene,
+                *id,
+                &entity.kind,
+                rect,
+                entity.authored.fill,
+                materialized,
+            );
         }
         if let Some(text) = &entity.authored.text {
             lower_text(&mut scene, document, *id, rect, text, context, &resolve)?;
@@ -397,6 +425,7 @@ fn lower_entity_visual(
     kind: &EntityKind,
     rect: Rect,
     fill: Option<ModelColor>,
+    materialized: bool,
 ) {
     match kind {
         EntityKind::Unknown(unknown) => scene.fidelity.push(RenderFidelity {
@@ -415,7 +444,8 @@ fn lower_entity_visual(
                 },
             });
         }
-        EntityKind::Instance { .. } => scene.fidelity.push(RenderFidelity {
+        // A materialized instance root paints like a container (RFC 0018).
+        EntityKind::Instance { .. } if !materialized => scene.fidelity.push(RenderFidelity {
             entity: Some(id),
             pointer: format!("/entities/{id}/kind"),
             status: Fidelity::Unsupported {

@@ -314,6 +314,9 @@ fn property_entity(operation: &Operation) -> Option<EntityId> {
         | Operation::SetText { entity, .. }
         | Operation::SetImage { entity, .. }
         | Operation::SetVisual { entity, .. }
+        | Operation::SetComponentDefinition { entity, .. }
+        | Operation::SetBindings { entity, .. }
+        | Operation::SetInstanceState { entity, .. }
         | Operation::SetValue { entity, .. }
         | Operation::RemoveValue { entity, .. }
         | Operation::SetExtension { entity, .. }

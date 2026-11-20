@@ -35,6 +35,38 @@ pub fn document_visual_issues(document: &Document) -> Vec<FidelityEntry> {
     document.entities.values().flat_map(visual_issues).collect()
 }
 
+/// One `unsupported` entry per component definition, binding set and
+/// instance state (RFC 0018), for exporters whose profile does not map them.
+#[must_use]
+pub fn component_issues(entity: &Entity) -> Vec<FidelityEntry> {
+    let authored = &entity.authored;
+    [
+        ("component", authored.component.is_some()),
+        ("bindings", !authored.bindings.is_empty()),
+        ("instance", authored.instance.is_some()),
+    ]
+    .into_iter()
+    .filter(|(_, present)| *present)
+    .map(|(property, _)| FidelityEntry {
+        target: CorrespondenceTarget::Entity { id: entity.id },
+        pointer: format!("/entities/{}/authored/{property}", entity.id),
+        status: Fidelity::Unsupported {
+            reason: format!("component {property} (RFC 0018) is outside this profile"),
+        },
+    })
+    .collect()
+}
+
+/// [`component_issues`] for every entity of `document`.
+#[must_use]
+pub fn document_component_issues(document: &Document) -> Vec<FidelityEntry> {
+    document
+        .entities
+        .values()
+        .flat_map(component_issues)
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum CorrespondenceTarget {
@@ -571,5 +603,36 @@ mod tests {
             plan_scalar_edits("[a]", &[], "[a]", &records, "[b]", &records),
             Err(ScalarSyncError::CorrespondenceSetMismatch)
         ));
+    }
+}
+
+#[cfg(test)]
+mod component_issue_tests {
+    use super::*;
+    use nuif_core::{BindingField, ComponentDefinition, EntityKind, InstanceState};
+
+    #[test]
+    fn component_issues_name_each_present_field() {
+        let mut entity = Entity::new(EntityId::new(7), EntityKind::Component);
+        assert_eq!(component_issues(&entity), Vec::new());
+        entity.authored.component = Some(ComponentDefinition::default());
+        entity
+            .authored
+            .bindings
+            .insert(BindingField::Visible, "Show".to_owned());
+        entity.authored.instance = Some(InstanceState::default());
+        let pointers: Vec<String> = component_issues(&entity)
+            .into_iter()
+            .map(|entry| entry.pointer)
+            .collect();
+        let id = entity.id;
+        assert_eq!(
+            pointers,
+            [
+                format!("/entities/{id}/authored/component"),
+                format!("/entities/{id}/authored/bindings"),
+                format!("/entities/{id}/authored/instance"),
+            ]
+        );
     }
 }

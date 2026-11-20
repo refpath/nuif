@@ -830,6 +830,9 @@ fn validate_proposed_operation(
         | Operation::SetTokenCollection { .. }
         | Operation::RemoveTokenCollection { .. }
         | Operation::SetTokenModeSelection { .. }
+        | Operation::SetComponentDefinition { .. }
+        | Operation::SetBindings { .. }
+        | Operation::SetInstanceState { .. }
         | Operation::SetExtension { .. }
         | Operation::RemoveExtension { .. }
         | Operation::SetUnknownPayload { .. }

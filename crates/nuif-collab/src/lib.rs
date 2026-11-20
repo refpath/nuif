@@ -616,6 +616,11 @@ pub(crate) fn register_key(operation: &Operation) -> Result<RegisterKey, Collabo
             &format!("/extensions/{}", pointer_segment(namespace)),
         ),
         Operation::SetUnknownPayload { entity, .. } => entity_key(*entity, "/kind/data/payload"),
+        Operation::SetComponentDefinition { entity, .. } => {
+            entity_key(*entity, "/authored/component")
+        }
+        Operation::SetBindings { entity, .. } => entity_key(*entity, "/authored/bindings"),
+        Operation::SetInstanceState { entity, .. } => entity_key(*entity, "/authored/instance"),
         Operation::Insert { .. }
         | Operation::Remove { .. }
         | Operation::Move { .. }
@@ -659,6 +664,9 @@ fn operation_name(operation: &Operation) -> &'static str {
         Operation::SetText { .. } => "set_text",
         Operation::SetImage { .. } => "set_image",
         Operation::SetVisual { .. } => "set_visual",
+        Operation::SetComponentDefinition { .. } => "set_component_definition",
+        Operation::SetBindings { .. } => "set_bindings",
+        Operation::SetInstanceState { .. } => "set_instance_state",
         Operation::SetAsset { .. } => "set_asset",
         Operation::RemoveAsset { .. } => "remove_asset",
         Operation::BindAssetResource { .. } => "bind_asset_resource",

@@ -2,10 +2,10 @@
 
 use nuif_codec::canonical_hash;
 use nuif_core::{
-    Asset, AssetId, Color, CornerRadii, Document, Entity, EntityId, ExtensionDeclarations,
-    Extensions, GridPlacement, ImagePaint, LayoutStyle, OpaquePayload, Point, PropertyValue,
-    Relation, ResourceDigest, Severity, SizeIntent, Stroke, TextContent, Token, TokenCollection,
-    VisualProperties, validate,
+    Asset, AssetId, BindingField, Color, ComponentDefinition, CornerRadii, Document, Entity,
+    EntityId, ExtensionDeclarations, Extensions, GridPlacement, ImagePaint, InstanceState,
+    LayoutStyle, OpaquePayload, Point, PropertyValue, Relation, ResourceDigest, Severity,
+    SizeIntent, Stroke, TextContent, Token, TokenCollection, VisualProperties, validate,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +79,21 @@ pub enum Operation {
     SetVisual {
         entity: EntityId,
         value: VisualValue,
+    },
+    /// Sets or clears a component's parameters and variants (RFC 0018).
+    SetComponentDefinition {
+        entity: EntityId,
+        value: Option<ComponentDefinition>,
+    },
+    /// Replaces the parameter bindings of a definition entity (RFC 0018).
+    SetBindings {
+        entity: EntityId,
+        value: BTreeMap<BindingField, String>,
+    },
+    /// Sets or clears an instance's parameter values and overrides (RFC 0018).
+    SetInstanceState {
+        entity: EntityId,
+        value: Option<InstanceState>,
     },
     SetAsset {
         asset: Asset,
@@ -626,6 +641,36 @@ fn apply_operation(
             Ok(Operation::SetVisual {
                 entity: *entity,
                 value: previous,
+            })
+        }
+        Operation::SetComponentDefinition { entity, value } => {
+            let item = document
+                .entities
+                .get_mut(entity)
+                .ok_or(ApplyError::EntityMissing { entity: *entity })?;
+            Ok(Operation::SetComponentDefinition {
+                entity: *entity,
+                value: std::mem::replace(&mut item.authored.component, value.clone()),
+            })
+        }
+        Operation::SetBindings { entity, value } => {
+            let item = document
+                .entities
+                .get_mut(entity)
+                .ok_or(ApplyError::EntityMissing { entity: *entity })?;
+            Ok(Operation::SetBindings {
+                entity: *entity,
+                value: std::mem::replace(&mut item.authored.bindings, value.clone()),
+            })
+        }
+        Operation::SetInstanceState { entity, value } => {
+            let item = document
+                .entities
+                .get_mut(entity)
+                .ok_or(ApplyError::EntityMissing { entity: *entity })?;
+            Ok(Operation::SetInstanceState {
+                entity: *entity,
+                value: std::mem::replace(&mut item.authored.instance, value.clone()),
             })
         }
         Operation::SetTokenCollection { collection } => Ok(document

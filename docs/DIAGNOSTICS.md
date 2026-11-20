@@ -26,6 +26,13 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `ASSET_RESOURCE_REQUIRED` | error | asset | model validation | A portable or substituted asset lacks an exact resource digest. |
 | `ASSET_UNAVAILABLE_HAS_RESOURCE` | error | asset | model validation | An unavailable asset incorrectly binds resource bytes. |
 | `COLOR_CHANNEL_OUT_OF_RANGE` | error | paint | model validation | An encoded-sRGB fill channel is outside the inclusive zero-to-one range. |
+| `COMPONENT_BINDING_INVALID` | error | component | model validation | A binding names no parameter of an enclosing defined component, or a parameter of the wrong type for the bound property (RFC 0018). |
+| `COMPONENT_CYCLE` | error | component | model validation | A component instantiates itself through nested instances or component parameters (RFC 0018). |
+| `COMPONENT_DEFINITION_MISPLACED` | error | component | model validation | A component definition is attached to an entity that is not a component (RFC 0018). |
+| `COMPONENT_NESTED_DEFINITION` | error | component | model validation | A component entity appears inside another component's definition tree (RFC 0018). |
+| `COMPONENT_OVERRIDE_INVALID` | error | component | model validation | A variant override does not address a fitting definition entity, or repeats a property (RFC 0018). |
+| `COMPONENT_PARAMETER_INVALID` | error | component | model validation | A component parameter has an empty, long or repeated name, invalid enum options or a non-component default (RFC 0018). |
+| `COMPONENT_VARIANT_INVALID` | error | component | model validation | A variant does not set every enum parameter to a valid option, equals the defaults or repeats a configuration (RFC 0018). |
 | `EXTENSION_FALLBACK_NOT_USED` | error | extension | model validation | A fallback is declared for a namespace absent from `extensions_used`. |
 | `EXTENSION_NAMESPACE_INVALID` | error | extension | model validation | An extension namespace is not a valid lowercase NUIF identifier. |
 | `EXTENSION_REQUIRED_NOT_USED` | error | extension | model validation | A required namespace is absent from `extensions_used`. |
@@ -47,6 +54,13 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `IMAGE_CROP_INVALID` | error | image | model validation | The crop is not a finite positive normalized rectangle inside the source. |
 | `IMAGE_PAINT_INVALID` | error | image | model validation | Image transform, opacity or color-conversion identity is invalid. |
 | `IMAGE_PAINT_KIND_INVALID` | error | image | model validation | Image paint is authored on an entity outside the image kind. |
+| `INSTANCE_APPEARANCE_AUTHORED` | error | component | model validation | An instance of a defined component authors appearance that belongs to its component and root overrides (RFC 0018). |
+| `INSTANCE_CHILDREN_AUTHORED` | error | component | model validation | An instance of a defined component has authored children instead of a materialized subtree (RFC 0018). |
+| `INSTANCE_EXPANSION_FAILED` | error | component | layout evaluation | Materializing an instance exceeded the nesting or entity bounds or produced a colliding id (RFC 0018). |
+| `INSTANCE_OVERRIDE_INVALID` | error | component | model validation | An instance override does not address a fitting definition entity, or repeats a property (RFC 0018). |
+| `INSTANCE_PARAMETER_INVALID` | error | component | model validation | An instance parameter value is unknown, mistyped, not an option or equal to its default (RFC 0018). |
+| `INSTANCE_STATE_MISPLACED` | error | component | model validation | Instance state is attached to an entity that is not an instance (RFC 0018). |
+| `INSTANCE_VARIANT_MISSING` | error | component | model validation | An instance selects an enum configuration its component does not declare as a variant (RFC 0018). |
 | `LAYOUT_CONSTRAINT_FALLBACK` | warning | layout | layout evaluation | Profile zero evaluates a constraint family through its declared freeform fallback. |
 | `LAYOUT_FAMILY_PROFILE0_FALLBACK` | warning | layout | layout evaluation | Profile zero evaluates a flex family through its declared stack fallback. |
 | `LAYOUT_UNKNOWN_KIND_FALLBACK` | information | layout | layout evaluation | An unknown kind uses its declared container or leaf fallback geometry. |

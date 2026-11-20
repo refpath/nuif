@@ -157,6 +157,7 @@ pub(crate) fn profile_issues(document: &Document) -> Vec<FidelityEntry> {
         }
     }
     issues.extend(nuif_adapter::document_visual_issues(document));
+    issues.extend(nuif_adapter::document_component_issues(document));
     issues
 }
 

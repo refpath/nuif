@@ -4,6 +4,7 @@ use std::fs;
 const REGISTRY: &str = "docs/DIAGNOSTICS.md";
 const SOURCES: &[&str] = &[
     "crates/nuif-core/src/lib.rs",
+    "crates/nuif-core/src/component.rs",
     "crates/nuif-core/src/text.rs",
     "crates/nuif-core/src/tokens.rs",
     "crates/nuif-core/src/visual.rs",
@@ -13,9 +14,11 @@ const SOURCES: &[&str] = &[
 const PREFIXES: &[&str] = &[
     "ASSET_",
     "COLOR_",
+    "COMPONENT_",
     "EXTENSION_",
     "GRID_",
     "IMAGE_",
+    "INSTANCE_",
     "LAYOUT_",
     "MODEL_",
     "RESOURCE_",

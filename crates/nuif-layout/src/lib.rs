@@ -143,6 +143,30 @@ pub fn evaluate(document: &Document, context: &EvaluationContext) -> LayoutSnaps
         snapshot.diagnostics = validation;
         return snapshot;
     }
+    // RFC 0018: instances of defined components lay out their materialized
+    // subtrees, whose entity ids are `nuif-materialize-id-0` ids.
+    let expanded;
+    let document = if nuif_core::uses_components(document) {
+        match nuif_core::expand_instances(document) {
+            Ok(expansion) => {
+                expanded = expansion.document;
+                &expanded
+            }
+            Err(error) => {
+                snapshot.diagnostics.push(Diagnostic {
+                    code: "INSTANCE_EXPANSION_FAILED".to_owned(),
+                    severity: Severity::Error,
+                    message: error.to_string(),
+                    entity: Some(error.instance),
+                    pointer: None,
+                    fidelity: None,
+                });
+                return snapshot;
+            }
+        }
+    } else {
+        document
+    };
     let root_bounds = Rect {
         x: 0.0,
         y: 0.0,

@@ -33,6 +33,7 @@ pub(crate) fn profile_issues(document: &Document) -> Vec<FidelityEntry> {
         entity_issues(document, entity, &mut issues);
     }
     issues.extend(nuif_adapter::document_visual_issues(document));
+    issues.extend(nuif_adapter::document_component_issues(document));
     issues
 }
 

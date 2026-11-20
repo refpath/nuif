@@ -745,6 +745,9 @@ fn snapshot_from_document(
     report
         .fidelity
         .extend(nuif_adapter::document_visual_issues(document));
+    report
+        .fidelity
+        .extend(nuif_adapter::document_component_issues(document));
     if !report.is_lossless() || root.is_none() {
         return Err(AdapterError::UnsupportedProfile {
             reason: "one or more document properties are outside the bounded profile".to_owned(),
