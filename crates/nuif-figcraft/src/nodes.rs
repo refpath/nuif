@@ -2171,13 +2171,18 @@ fn inside_component(document: &Document, parent: Option<EntityId>) -> bool {
     false
 }
 
-/// `instance.setProperties` values that turn `present` into `wanted`;
-/// removed values return to their defaults.
+/// `instance.setProperties` values that give an instance the effective
+/// parameter values of `wanted` under the planned definition. An existing
+/// instance keeps the values it showed when a default changes (as
+/// `component.editProperty` leaves it), a new property starts at its default,
+/// and a `created` instance starts at the planned defaults.
 fn instance_properties(
     document: &Document,
+    current: &Document,
     component: EntityId,
     wanted: &InstanceState,
     present: &InstanceState,
+    created: bool,
     references: &BTreeMap<EntityId, Value>,
 ) -> Result<Map<String, Value>, AdapterError> {
     let definition = document
@@ -2185,18 +2190,43 @@ fn instance_properties(
         .get(&component)
         .and_then(|entity| entity.authored.component.as_ref())
         .ok_or(AdapterError::PlanMismatch)?;
+    let old = current
+        .entities
+        .get(&component)
+        .and_then(|entity| entity.authored.component.as_ref());
     let mut properties = Map::new();
     for parameter in &definition.parameters {
         let name = &parameter.name;
-        let before = present.parameters.get(name);
-        let after = wanted.parameters.get(name);
+        let default = parameter.kind.default_value();
+        let after = wanted
+            .parameters
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| default.clone());
+        let shown_default = if created {
+            None
+        } else {
+            old.and_then(|old| {
+                old.parameters
+                    .iter()
+                    .find(|previous| {
+                        &previous.name == name
+                            && std::mem::discriminant(&previous.kind)
+                                == std::mem::discriminant(&parameter.kind)
+                    })
+                    .map(|previous| previous.kind.default_value())
+            })
+        };
+        let before = present
+            .parameters
+            .get(name)
+            .cloned()
+            .or(shown_default)
+            .unwrap_or(default);
         if before == after {
             continue;
         }
-        let value = after
-            .cloned()
-            .unwrap_or_else(|| parameter.kind.default_value());
-        let value = match value {
+        let value = match after {
             ParameterValue::Boolean(value) => json!(value),
             ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
             ParameterValue::Component(target) => {
@@ -2210,6 +2240,206 @@ fn instance_properties(
         properties.insert(name.clone(), value);
     }
     Ok(properties)
+}
+
+/// Host value of a parameter default.
+fn default_json(
+    kind: &ParameterKind,
+    references: &BTreeMap<EntityId, Value>,
+) -> Result<(&'static str, Value), AdapterError> {
+    Ok(match kind {
+        ParameterKind::Boolean { default } => ("boolean", json!(default)),
+        ParameterKind::Text { default } => ("text", json!(default)),
+        ParameterKind::Component { default } => (
+            "instanceSwap",
+            references.get(default).cloned().ok_or_else(|| {
+                AdapterError::UnsupportedDocument(
+                    "an instance-swap default names a component that is not in the host".to_owned(),
+                )
+            })?,
+        ),
+        ParameterKind::Enum { .. } => {
+            return Err(AdapterError::UnsupportedDocument(
+                "variant properties are read-only".to_owned(),
+            ));
+        }
+    })
+}
+
+/// `component.addProperty`, `deleteProperty` and `editProperty` steps that
+/// turn one definition into another; variants are read-only.
+fn definition_steps(
+    before: &ComponentDefinition,
+    after: &ComponentDefinition,
+    host: &Value,
+    references: &BTreeMap<EntityId, Value>,
+    pointer: &str,
+) -> Result<Vec<CommandStep>, AdapterError> {
+    let unsupported = |what: &str| {
+        AdapterError::UnsupportedDocument(format!("{pointer}: {what} in {NODES_PROFILE_NAME}"))
+    };
+    let enums = |definition: &ComponentDefinition| -> Vec<ComponentParameter> {
+        definition
+            .parameters
+            .iter()
+            .filter(|parameter| matches!(parameter.kind, ParameterKind::Enum { .. }))
+            .cloned()
+            .collect()
+    };
+    if enums(before) != enums(after) || before.variants != after.variants {
+        return Err(unsupported("variants and variant properties are read-only"));
+    }
+    let others = |definition: &ComponentDefinition| -> Vec<ComponentParameter> {
+        definition
+            .parameters
+            .iter()
+            .filter(|parameter| !matches!(parameter.kind, ParameterKind::Enum { .. }))
+            .cloned()
+            .collect()
+    };
+    let (old, new) = (others(before), others(after));
+    if !new.windows(2).all(|pair| pair[0].name < pair[1].name) {
+        return Err(unsupported(
+            "FigCraft orders boolean, text and instance-swap properties by name",
+        ));
+    }
+    let mut steps = Vec::new();
+    for parameter in &old {
+        let kept = new
+            .iter()
+            .find(|candidate| candidate.name == parameter.name);
+        let same_kind = kept.is_some_and(|candidate| {
+            std::mem::discriminant(&candidate.kind) == std::mem::discriminant(&parameter.kind)
+        });
+        if !same_kind {
+            steps.push(CommandStep {
+                command: "component.deleteProperty".to_owned(),
+                params: json!({"id": host, "name": parameter.name}),
+                name: None,
+            });
+        }
+    }
+    for parameter in &new {
+        let previous = old
+            .iter()
+            .find(|candidate| candidate.name == parameter.name);
+        let (kind, default) = default_json(&parameter.kind, references)?;
+        match previous {
+            Some(previous)
+                if std::mem::discriminant(&previous.kind)
+                    == std::mem::discriminant(&parameter.kind) =>
+            {
+                if previous.kind != parameter.kind {
+                    steps.push(CommandStep {
+                        command: "component.editProperty".to_owned(),
+                        params: json!({"id": host, "name": parameter.name, "default": default}),
+                        name: None,
+                    });
+                }
+            }
+            _ => steps.push(CommandStep {
+                command: "component.addProperty".to_owned(),
+                params: json!({"id": host, "name": parameter.name, "type": kind, "default": default}),
+                name: None,
+            }),
+        }
+    }
+    Ok(steps)
+}
+
+/// `component.bindProperty` steps for one layer's binding changes, recorded
+/// in the planned supplement. `FigCraft` applies a property's default to a
+/// layer bound to it, so a new binding must already show that default.
+fn binding_steps(
+    document: &Document,
+    entity: &Entity,
+    before: &BTreeMap<BindingField, String>,
+    host: &str,
+    planned: &mut SavedSupplement,
+    pointer: &str,
+) -> Result<Vec<CommandStep>, AdapterError> {
+    let unsupported = |what: &str| {
+        AdapterError::UnsupportedDocument(format!("{pointer}: {what} in {NODES_PROFILE_NAME}"))
+    };
+    let mut owner = document.parent_of(entity.id);
+    let mut definition = None;
+    while let Some(id) = owner {
+        let candidate = document
+            .entities
+            .get(&id)
+            .ok_or(AdapterError::PlanMismatch)?;
+        if candidate.kind == EntityKind::Component {
+            definition = candidate.authored.component.as_ref();
+            break;
+        }
+        owner = document.parent_of(id);
+    }
+    let field_name = |field: BindingField| match field {
+        BindingField::Visible => "visible",
+        BindingField::TextContent => "characters",
+        BindingField::Component => "mainComponent",
+    };
+    let mut steps = Vec::new();
+    let layer = host_ref(host);
+    for (field, name) in &entity.authored.bindings {
+        if before.get(field) == Some(name) {
+            continue;
+        }
+        let default = definition
+            .and_then(|definition| {
+                definition
+                    .parameters
+                    .iter()
+                    .find(|parameter| &parameter.name == name)
+            })
+            .map(|parameter| parameter.kind.default_value())
+            .ok_or_else(|| unsupported("a binding names no parameter of its component"))?;
+        let shows_default = match (field, &default) {
+            (BindingField::Visible, ParameterValue::Boolean(value)) => {
+                entity.authored.visual.visible == *value
+            }
+            (BindingField::TextContent, ParameterValue::Text(value)) => entity
+                .authored
+                .text
+                .as_ref()
+                .is_some_and(|text| &text.content == value),
+            (BindingField::Component, ParameterValue::Component(value)) => {
+                matches!(entity.kind, EntityKind::Instance { component } if component == *value)
+            }
+            _ => false,
+        };
+        if !shows_default {
+            return Err(unsupported(
+                "FigCraft sets a bound layer to the property default, which this layer does not show",
+            ));
+        }
+        steps.push(CommandStep {
+            command: "component.bindProperty".to_owned(),
+            params: json!({"layer": layer, "property": name, "field": field_name(*field)}),
+            name: None,
+        });
+    }
+    for field in before.keys() {
+        if !entity.authored.bindings.contains_key(field) {
+            steps.push(CommandStep {
+                command: "component.bindProperty".to_owned(),
+                params: json!({"layer": layer, "property": "", "field": field_name(*field)}),
+                name: None,
+            });
+        }
+    }
+    let bindings: BTreeMap<String, String> = entity
+        .authored
+        .bindings
+        .iter()
+        .map(|(field, name)| (field_name(*field).to_owned(), name.clone()))
+        .collect();
+    if bindings.is_empty() {
+        planned.bindings.remove(host);
+    } else {
+        planned.bindings.insert(host.to_owned(), bindings);
+    }
+    Ok(steps)
 }
 
 fn size_params(
@@ -2517,6 +2747,67 @@ pub fn plan_nodes_with(
         });
     }
 
+    // Component definitions, then bindings, before any instance uses them.
+    let existing_references: BTreeMap<EntityId, Value> = host_of
+        .iter()
+        .map(|(entity, host)| (*entity, host_ref(host)))
+        .collect();
+    let mut planned_supplement = supplement.cloned();
+    let mut deferred: Vec<CommandStep> = Vec::new();
+    for (id, entity) in &document.entities {
+        let Some(existing) = current.document.entities.get(id) else {
+            if entity.authored.component.is_some() {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "/entities/{id}: creating components is outside {NODES_PROFILE_NAME}"
+                )));
+            }
+            if !entity.authored.bindings.is_empty() {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "/entities/{id}: bindings on new layers are outside {NODES_PROFILE_NAME}"
+                )));
+            }
+            continue;
+        };
+        if existing.authored.component != entity.authored.component {
+            let (Some(before), Some(after)) =
+                (&existing.authored.component, &entity.authored.component)
+            else {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "/entities/{id}: adding or removing a component definition is outside {NODES_PROFILE_NAME}"
+                )));
+            };
+            steps.extend(definition_steps(
+                before,
+                after,
+                &host_ref(&host_of[id]),
+                &existing_references,
+                &format!("/entities/{id}"),
+            )?);
+        }
+    }
+    for (id, entity) in &document.entities {
+        let Some(existing) = current.document.entities.get(id) else {
+            continue;
+        };
+        if existing.authored.bindings == entity.authored.bindings {
+            continue;
+        }
+        let pointer = format!("/entities/{id}");
+        let planned = planned_supplement.as_mut().ok_or_else(|| {
+            AdapterError::UnsupportedDocument(format!(
+                "{pointer}: binding plans need the saved file"
+            ))
+        })?;
+        steps.extend(binding_steps(
+            document,
+            entity,
+            &existing.authored.bindings,
+            &host_of[id],
+            planned,
+            &pointer,
+        )?);
+    }
+
     // Top-down: create, reparent and update; then fix child order.
     let mut references: BTreeMap<EntityId, Value> = host_of
         .iter()
@@ -2548,13 +2839,6 @@ pub fn plan_nodes_with(
                     "layer {host} changes kind or opaque content"
                 )));
             }
-            if existing.authored.component != entity.authored.component
-                || existing.authored.bindings != entity.authored.bindings
-            {
-                return Err(AdapterError::UnsupportedDocument(format!(
-                    "{pointer}: component definitions and bindings are read-only in {NODES_PROFILE_NAME}"
-                )));
-            }
             if let (
                 EntityKind::Instance { component: before },
                 EntityKind::Instance { component: after },
@@ -2584,14 +2868,32 @@ pub fn plan_nodes_with(
                         &pointer,
                     )?);
                 }
-                if wanted.parameters != present.parameters {
-                    let properties =
-                        instance_properties(document, *after, wanted, present, &references)?;
-                    steps.push(CommandStep {
-                        command: "instance.setProperties".to_owned(),
-                        params: json!({"ids": [host_ref(&host)], "properties": properties}),
-                        name: None,
-                    });
+                let redefined = current
+                    .document
+                    .entities
+                    .get(after)
+                    .map(|entity| &entity.authored.component)
+                    != document
+                        .entities
+                        .get(after)
+                        .map(|entity| &entity.authored.component);
+                if wanted.parameters != present.parameters || redefined {
+                    let properties = instance_properties(
+                        document,
+                        &current.document,
+                        *after,
+                        wanted,
+                        present,
+                        false,
+                        &references,
+                    )?;
+                    if !properties.is_empty() {
+                        deferred.push(CommandStep {
+                            command: "instance.setProperties".to_owned(),
+                            params: json!({"ids": [host_ref(&host)], "properties": properties}),
+                            name: None,
+                        });
+                    }
                 }
             }
             let existing_parent = current.document.parent_of(id);
@@ -2689,12 +2991,14 @@ pub fn plan_nodes_with(
                 if !state.parameters.is_empty() {
                     let properties = instance_properties(
                         document,
+                        &current.document,
                         component,
                         &state,
                         &InstanceState::default(),
+                        true,
                         &references,
                     )?;
-                    steps.push(CommandStep {
+                    deferred.push(CommandStep {
                         command: "instance.setProperties".to_owned(),
                         params: json!({"ids": [reference.clone()], "properties": properties}),
                         name: None,
@@ -2740,9 +3044,10 @@ pub fn plan_nodes_with(
         }
     }
 
+    steps.append(&mut deferred);
     // Child order, against the order the steps above produce.
     let simulated = simulate(snapshot, &steps, &created)?;
-    let ordering = import_nodes_with(&simulated, &planned, supplement)?;
+    let ordering = import_nodes_with(&simulated, &planned, planned_supplement.as_ref())?;
     for (id, entity) in &document.entities {
         let Some(observed) = ordering.document.entities.get(id) else {
             continue;
@@ -2770,7 +3075,7 @@ pub fn plan_nodes_with(
     }
 
     let simulated = simulate(snapshot, &steps, &created)?;
-    let reimported = import_nodes_with(&simulated, &planned, supplement)?;
+    let reimported = import_nodes_with(&simulated, &planned, planned_supplement.as_ref())?;
     let mut observed = reimported.document.clone();
     if options.retain_unmanaged {
         observed
@@ -3401,6 +3706,89 @@ fn instantiate(main: &Value, main_id: &str, placeholder: &str) -> Value {
     node
 }
 
+/// Adds or removes one property value on every instance of `mains`.
+fn update_instances(node: &mut Value, mains: &[String], name: &str, add: Option<&Value>) {
+    if node_type(node) == "INSTANCE"
+        && main_component(node).is_some_and(|main| mains.contains(&main))
+        && let Some(object) = node.as_object_mut()
+    {
+        let values = object
+            .entry("componentProperties")
+            .or_insert_with(|| json!({}));
+        if let Some(values) = values.as_object_mut() {
+            match add {
+                Some(default) => {
+                    values.insert(name.to_owned(), default.clone());
+                }
+                None => {
+                    values.remove(name);
+                }
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            update_instances(child, mains, name, add);
+        }
+    }
+}
+
+/// A property definition change on a component (or each variant of a set)
+/// and its instances, as `FigCraft` makes it: new properties reach instances
+/// at their default, deleted ones leave them, and a changed default leaves
+/// instance values as they are.
+fn edit_property(
+    roots: &mut [Value],
+    id: &str,
+    name: &str,
+    command: &str,
+    params: &Map<String, Value>,
+) -> Option<()> {
+    let path = find_path(roots, id)?;
+    let target = node_at(roots, &path)?.clone();
+    let mains: Vec<String> = if node_type(&target) == "COMPONENT_SET" {
+        children(&target)
+            .iter()
+            .filter_map(|variant| host_id(variant).ok())
+            .collect()
+    } else {
+        vec![id.to_owned()]
+    };
+    for main in &mains {
+        let path = find_path(roots, main)?;
+        let node = node_at(roots, &path)?;
+        let definitions = node
+            .as_object_mut()?
+            .entry("componentPropertyDefinitions")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()?;
+        match command {
+            "component.addProperty" => {
+                definitions.insert(
+                    name.to_owned(),
+                    json!({"type": params.get("type")?, "default": params.get("default")?}),
+                );
+            }
+            "component.deleteProperty" => {
+                definitions.remove(name);
+            }
+            _ => {
+                definitions.get_mut(name)?["default"] = params.get("default")?.clone();
+            }
+        }
+    }
+    if command == "component.editProperty" {
+        return Some(());
+    }
+    let add = (command == "component.addProperty")
+        .then(|| params.get("default"))
+        .flatten();
+    for root in roots.iter_mut() {
+        update_instances(root, &mains, name, add);
+    }
+    Some(())
+}
+
 /// Switches an instance of a set variant to the sibling variant that the
 /// given variant property values select, as `instance.setProperties` does:
 /// the instance is re-materialized from that variant and keeps its name,
@@ -3498,6 +3886,20 @@ fn simulate(
                     }
                 }
             }
+            "component.addProperty" | "component.deleteProperty" | "component.editProperty" => {
+                let id = params
+                    .get("id")
+                    .and_then(|id| reference_id(id, &names))
+                    .ok_or_else(|| fail(index))?;
+                let name = params
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                edit_property(&mut roots, &id, name, step.command.as_str(), params)
+                    .ok_or_else(|| fail(index))?;
+            }
+            // Plans bind only layers that already show the default.
+            "component.bindProperty" => {}
             "component.resetOverride" => {
                 let id = params
                     .get("id")

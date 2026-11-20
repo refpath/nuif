@@ -943,7 +943,74 @@ fn components(host: &Host) -> Result<Value, String> {
         && override_noop.steps.is_empty()
         && mismatched(&override_import.report) == 0;
 
+    // Definition: a new text default (the untouched instance follows it
+    // explicitly) and a deleted boolean property with its binding.
+    let mut redefined = overridden.clone();
+    if let Some(definition) = redefined
+        .entities
+        .get_mut(&button)
+        .and_then(|entity| entity.authored.component.as_mut())
+    {
+        definition
+            .parameters
+            .retain(|parameter| parameter.name != "Show icon");
+        for parameter in &mut definition.parameters {
+            if parameter.name == "Text" {
+                parameter.kind = nuif_core::ParameterKind::Text {
+                    default: "Press".to_owned(),
+                };
+            }
+        }
+    }
+    if let Some(entity) = redefined.entities.get_mut(&icon) {
+        entity.authored.bindings.clear();
+    }
+    for entity in redefined.entities.values_mut() {
+        if let Some(state) = entity.authored.instance.as_mut() {
+            state.parameters.remove("Show icon");
+        }
+        if entity
+            .authored
+            .instance
+            .as_ref()
+            .is_some_and(|state| state == &nuif_core::InstanceState::default())
+        {
+            entity.authored.instance = None;
+        }
+    }
+    let definition_plan = plan_nodes_with(
+        &redefined,
+        &overridden_snapshot,
+        &override_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let mut steps = definition_plan.steps.clone();
+    steps.extend(get_all(&final_ids));
+    let applied = host.run("components-definition.json", &steps, Some(&file), &file)?;
+    let redefined_snapshot = node_snapshot(&applied[definition_plan.steps.len()..]);
+    let supplement = saved()?;
+    let definition_import = import_nodes_with(
+        &redefined_snapshot,
+        &override_import.correspondence,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let definition_noop = plan_nodes_with(
+        &redefined,
+        &redefined_snapshot,
+        &definition_import.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .map_err(|e| error(&e))?;
+    let definition_ok = definition_import.document == redefined && definition_noop.steps.is_empty();
+
     Ok(json!({
+        "definition_steps": definition_plan.steps.len(),
+        "definition_ok": definition_ok,
+        "definition_mismatches": mismatched(&definition_import.report),
         "override_steps": override_plan.steps.len(),
         "overrides_ok": overrides_ok,
         "bindings": bindings,
@@ -953,7 +1020,7 @@ fn components(host: &Host) -> Result<Value, String> {
         "edit_steps": edit.steps.len(),
         "edit_ok": edit_ok,
         "noop_steps": noop.steps.len(),
-        "passed": import_ok && identity_ok && edit_ok && overrides_ok,
+        "passed": import_ok && identity_ok && edit_ok && overrides_ok && definition_ok,
     }))
 }
 

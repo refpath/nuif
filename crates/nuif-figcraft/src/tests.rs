@@ -1463,18 +1463,26 @@ fn component_edits_outside_the_profile_are_refused() {
         });
     assert!(format!("{}", refused(&overridden)).contains("rotation overrides"));
 
+    // FigCraft shows a property's default on a newly bound layer.
     let mut redefined = current.document.clone();
     let button = entity_named(&redefined, "Button").id;
-    redefined
+    let definition = redefined
         .entities
         .get_mut(&button)
         .unwrap()
         .authored
         .component
         .as_mut()
-        .unwrap()
-        .parameters
-        .pop();
+        .unwrap();
+    definition.parameters.insert(
+        0,
+        nuif_core::ComponentParameter {
+            name: "Badge".to_owned(),
+            kind: nuif_core::ParameterKind::Text {
+                default: "New".to_owned(),
+            },
+        },
+    );
     let label = entity_named(&redefined, "Label").id;
     redefined
         .entities
@@ -1482,8 +1490,8 @@ fn component_edits_outside_the_profile_are_refused() {
         .unwrap()
         .authored
         .bindings
-        .clear();
-    assert!(format!("{}", refused(&redefined)).contains("read-only"));
+        .insert(nuif_core::BindingField::TextContent, "Badge".to_owned());
+    assert!(format!("{}", refused(&redefined)).contains("does not show"));
 
     let mut grown = current.document.clone();
     let extra = EntityId::new(8_080);
@@ -2106,4 +2114,161 @@ fn rotated_layers_are_created_with_their_rotated_origin() {
         ),
         Err(AdapterError::UnsupportedDocument(_))
     ));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks a default change, a removal and an addition on shared host state"
+)]
+fn component_definition_changes_are_planned() {
+    use nuif_core::ParameterKind;
+    let (snapshot, supplement) = component_fixture();
+    let first =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let identity = plan_nodes_with(
+        &first.document,
+        &snapshot,
+        &first.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &identity).unwrap();
+    let current =
+        import_nodes_with(&host, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let button = entity_named(&current.document, "Button").id;
+    let icon = entity_named(&current.document, "Icon").id;
+
+    // A new default: the untouched instance follows it explicitly.
+    let mut retexted = current.document.clone();
+    for parameter in &mut retexted
+        .entities
+        .get_mut(&button)
+        .unwrap()
+        .authored
+        .component
+        .as_mut()
+        .unwrap()
+        .parameters
+    {
+        if parameter.name == "Text" {
+            parameter.kind = ParameterKind::Text {
+                default: "Press".to_owned(),
+            };
+        }
+    }
+    let plan = plan_nodes_with(
+        &retexted,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(
+        commands,
+        ["component.editProperty", "instance.setProperties"]
+    );
+    assert_eq!(plan.steps[1].params["properties"], json!({"Text": "Press"}));
+
+    // Removing a property and its binding.
+    let mut reduced = current.document.clone();
+    reduced
+        .entities
+        .get_mut(&button)
+        .unwrap()
+        .authored
+        .component
+        .as_mut()
+        .unwrap()
+        .parameters
+        .retain(|parameter| parameter.name != "Show icon");
+    reduced
+        .entities
+        .get_mut(&icon)
+        .unwrap()
+        .authored
+        .bindings
+        .clear();
+    let changed = instance_named(&reduced, 0.0).id;
+    reduced
+        .entities
+        .get_mut(&changed)
+        .unwrap()
+        .authored
+        .instance
+        .as_mut()
+        .unwrap()
+        .parameters
+        .remove("Show icon");
+    let plan = plan_nodes_with(
+        &reduced,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(
+        commands,
+        ["component.deleteProperty", "component.bindProperty"]
+    );
+    assert_eq!(plan.steps[1].params["property"], json!(""));
+
+    // Adding a boolean property bound to the icon, which shows its default.
+    let mut extended = current.document.clone();
+    let definition = extended
+        .entities
+        .get_mut(&button)
+        .unwrap()
+        .authored
+        .component
+        .as_mut()
+        .unwrap();
+    definition.parameters.insert(
+        0,
+        nuif_core::ComponentParameter {
+            name: "Accent".to_owned(),
+            kind: ParameterKind::Boolean { default: true },
+        },
+    );
+    extended
+        .entities
+        .get_mut(&icon)
+        .unwrap()
+        .authored
+        .bindings
+        .insert(nuif_core::BindingField::Visible, "Accent".to_owned());
+    let plan = plan_nodes_with(
+        &extended,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let commands: Vec<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(
+        commands,
+        ["component.addProperty", "component.bindProperty"]
+    );
+    assert_eq!(
+        plan.steps[0].params,
+        json!({"id": plan.steps[0].params["id"], "name": "Accent", "type": "boolean", "default": true})
+    );
 }

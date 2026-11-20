@@ -123,7 +123,16 @@ variant first. Overrides are written with `node.set` on the instance (root)
 or on the materialized child the definition layer corresponds to, and
 removed with `component.resetOverride` for their groups; width and height
 are overridden together, and a text layer's colour is part of its text
-override. They refuse changes to definitions and bindings, component swaps,
+override. Definition changes are planned before any instance step:
+`component.addProperty`, `deleteProperty` and `editProperty` for boolean,
+text and instance-swap properties (which FigCraft orders by name), and
+`component.bindProperty` for bindings, recorded in the planned saved-file
+supplement for verification. FigCraft gives instances a new property at its
+default, keeps their shown value when a default changes, and sets a bound
+layer to the property default; plans therefore re-set instance values whose
+effective value would change and refuse a binding whose layer does not show
+the default. They refuse variant and variant-property changes, creating
+components, bindings without the saved file, component swaps,
 overrides inside nested instances, rotation and clipping overrides,
 overrides on new instances, structure changes inside components and deleting
 components.
@@ -217,8 +226,9 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   refused; unsupported components and instances stay opaque. The native
   trial builds a component with bound properties and two instances, imports
   it with the saved file (expansion equal to the host's children), writes
-  identity, changes an instance property and creates an instance, then sets
-  and resets overrides, each re-read equal with an empty plan.
+  identity, changes an instance property and creates an instance, sets and
+  resets overrides, and changes a default and deletes a bound property, each
+  re-read equal with an empty plan.
 - Text tests: the captured label imports with independent expected values;
   edits emit exactly the changed keys; creation; each plan refusal; seven
   out-of-profile text shapes stay opaque; the edit bookkeeping is ignored.
@@ -226,7 +236,7 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
 ## Not covered
 
 Rich text runs, text decoration, case, lists, features and variations;
-slot properties, definition plans; vector geometry, effects, non-right-angle rotation and variable bindings on
+slot properties; vector geometry, effects, non-right-angle rotation and variable bindings on
 layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
 so NUIF layout estimates their metrics and the CPU renderer draws nothing for
 them.
