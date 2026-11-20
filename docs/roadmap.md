@@ -409,5 +409,6 @@ bindings, instance parameter values and overrides, and a bounded,
 deterministic expansion that layout and render use, as envelope version 5;
 the layer profile maps standalone components with boolean and text properties
 and their instances, reading bindings from the saved `.figcraft` file because
-`node.get` does not report them. Native text and component scenarios passed.
-Component sets, instance-override plans and rotation remain open.
+`node.get` does not report them, and maps a component set whose variants
+correspond as one component with enum parameters. Native text, component and
+set scenarios passed. Instance-override plans and rotation remain open.

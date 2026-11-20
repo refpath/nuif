@@ -218,8 +218,13 @@ standalone components with boolean and text properties and their instances;
 bindings come from the saved file, and the import compares NUIF's expansion
 with the host's materialized children. A native scenario (bindings, identity,
 a property change and a new instance) passed with the expansion equal to the
-host's children. Component sets, instance-swap and slot properties, and
-override and definition plans remain open.
+host's children. A component set whose variants correspond one to one maps
+as one component with an enum parameter per variant property, the first
+variant as definition tree and the others as override sets; `node.get`
+returns set variants and nested instances only as `childCount`, so snapshots
+carry them as separate results that the adapter merges. A native set
+scenario (variant switch, creation from the set) passed. Instance-swap and
+slot properties, and override and definition plans remain open.
 
 Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
 each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
