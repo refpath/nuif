@@ -984,6 +984,47 @@ fn opaque_payload(node: &Value) -> Value {
     payload
 }
 
+/// An `Unknown` entity for a layer this profile does not map. Its content
+/// stays in `FigCraft`; the payload is a SHA-256 fingerprint of the layer's
+/// authored content (`opaque_payload`), which is enough to refuse plans that
+/// would change it and keeps large files within the profile-0 budgets.
+fn opaque_entity(id: EntityId, kind: &str, node: &Value) -> Result<Entity, AdapterError> {
+    use sha2::{Digest as _, Sha256};
+    let content = serde_json::to_vec(&opaque_payload(node))
+        .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+    let digest = Sha256::digest(&content);
+    let hex = digest.iter().fold(String::new(), |mut hex, byte| {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    });
+    let bytes = serde_json::to_vec(&json!({"sha256": hex, "bytes": content.len()}))
+        .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
+    Ok(Entity::new(
+        id,
+        EntityKind::Unknown(UnknownKind {
+            namespace: OPAQUE_NAMESPACE.to_owned(),
+            kind: kind.to_ascii_lowercase(),
+            schema_version: 1,
+            payload: OpaquePayload {
+                encoding: OpaqueEncoding::Octets,
+                bytes,
+            },
+        }),
+    ))
+}
+
+fn opaque_fidelity(id: EntityId, pointer: String) -> FidelityEntry {
+    FidelityEntry {
+        target: CorrespondenceTarget::Entity { id },
+        pointer,
+        status: Fidelity::Unsupported {
+            reason: "kept in FigCraft: NUIF records a fingerprint of the layer and plans never change it"
+                .to_owned(),
+        },
+    }
+}
+
 /// Keys a plain text layer may carry; any other key keeps it opaque.
 const TEXT_KEYS: &[&str] = &[
     "id",
@@ -1594,27 +1635,8 @@ pub fn import_nodes_with(
             }
             entity
         } else {
-            let bytes = serde_json::to_vec(&opaque_payload(node))
-                .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
-            fidelity.push(FidelityEntry {
-                target: CorrespondenceTarget::Entity { id },
-                pointer: pointer("type"),
-                status: Fidelity::PreservedUnrenderable {
-                    namespace: OPAQUE_NAMESPACE.to_owned(),
-                },
-            });
-            Entity::new(
-                id,
-                EntityKind::Unknown(UnknownKind {
-                    namespace: OPAQUE_NAMESPACE.to_owned(),
-                    kind: kind.to_ascii_lowercase(),
-                    schema_version: 1,
-                    payload: OpaquePayload {
-                        encoding: OpaqueEncoding::Octets,
-                        bytes,
-                    },
-                }),
-            )
+            fidelity.push(opaque_fidelity(id, pointer("type")));
+            opaque_entity(id, kind, node)?
         };
         entity.name = placement
             .get("name")
@@ -1953,20 +1975,7 @@ pub fn import_nodes_with(
                 status: Fidelity::Lossless,
             });
         } else {
-            let bytes = serde_json::to_vec(&opaque_payload(item.node))
-                .map_err(|error| AdapterError::InvalidSnapshot(error.to_string()))?;
-            let mut opaque = Entity::new(
-                id,
-                EntityKind::Unknown(UnknownKind {
-                    namespace: OPAQUE_NAMESPACE.to_owned(),
-                    kind: "instance".to_owned(),
-                    schema_version: 1,
-                    payload: OpaquePayload {
-                        encoding: OpaqueEncoding::Octets,
-                        bytes,
-                    },
-                }),
-            );
+            let mut opaque = opaque_entity(id, "INSTANCE", item.node)?;
             opaque.name = item
                 .node
                 .get("name")
@@ -1974,13 +1983,7 @@ pub fn import_nodes_with(
                 .map(str::to_owned);
             document.entities.insert(id, opaque);
             fidelity.retain(|entry| entry.target != CorrespondenceTarget::Entity { id });
-            fidelity.push(FidelityEntry {
-                target: CorrespondenceTarget::Entity { id },
-                pointer: host_pointer(&item.id, "type"),
-                status: Fidelity::PreservedUnrenderable {
-                    namespace: OPAQUE_NAMESPACE.to_owned(),
-                },
-            });
+            fidelity.push(opaque_fidelity(id, host_pointer(&item.id, "type")));
         }
     }
     if supplement.is_none() {

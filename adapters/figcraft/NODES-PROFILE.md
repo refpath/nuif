@@ -35,7 +35,7 @@ re-imports refresh the same layers in place.
 | standalone `COMPONENT` with boolean and text properties (see below) | `Component` with a definition (RFC 0018) |
 | `COMPONENT_SET` whose variants correspond | one `Component` with an enum parameter per variant property and variants |
 | `INSTANCE` of a mapped component or variant | `Instance` with parameter values and overrides |
-| any other layer type (rich or styled text, non-fitting set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node`, `preserved_unrenderable` |
+| any other layer type (rich or styled text, non-fitting set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node` holding a fingerprint, `unsupported` |
 
 ## Text
 
@@ -141,11 +141,16 @@ not mapped yet.
 
 ## Opaque layers
 
-An opaque layer's payload is its node JSON without its id, `pluginData` and
-the geometry FigCraft resolves from layout (position, absolute bounds, and
-hug- or fill-sized lengths), so reflowing auto layout does not change it.
-Positions of auto-layout children are resolved by FigCraft and are not
-imported.
+An opaque layer stays in FigCraft. Its `Unknown` payload is a SHA-256
+fingerprint (`{"sha256", "bytes"}`) of its authored content: the node JSON
+without its id, `pluginData` and the geometry FigCraft resolves from layout
+(position, absolute bounds, and hug- or fill-sized lengths), so reflowing
+auto layout does not change it. The fingerprint lets plans refuse any change
+to the layer while large files stay within the profile-0 budgets; copying the
+JSON itself would serve no other consumer and, in a production design-system
+file of about ten thousand layers, exceeded the 512 KiB binary budget. It is
+reported `unsupported` because NUIF holds no content for it. Positions of
+auto-layout children are resolved by FigCraft and are not imported.
 
 ## Identity
 
