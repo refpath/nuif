@@ -207,8 +207,22 @@ rectangles, ellipses, sizing and one solid fill, carries other layers as opaque
 entities, and keeps identity in `pluginData` with duplicate repair; a native
 layer scenario passed. Proposed RFC 0016 adds visibility, group opacity,
 centre-pivot rotation, corner radii, one solid stroke and clipping (envelope
-version 3); the layer profile maps all but rotation. Text and component
-semantics remain open.
+version 3); the layer profile maps all but rotation. Proposed RFC 0017 adds
+name-identified linked font faces and text style (envelope version 4), and the
+layer profile maps plain single-style text to `Text` entities with one shared
+linked face per family and style; a native text restyle and caption creation
+passed. Component semantics remain open.
+
+Local `figcraft-cli 0.18.1` probes on 2026-11-20 found that FigCraft rounds
+each line pitch to whole pixels (12 px Inter at `Auto` is 15 px; two 13 px
+lines are 32 px) and centres the line box. `node.get` does not report
+`textAlignVertical`, `textCase`, paragraph spacing or indent, or OpenType
+features, and `inspect.properties` reports only paragraph spacing, so a
+snapshot cannot show that a text uses their defaults. The text mapping is
+therefore `approximated`. Plans never write those properties and refuse a
+non-top vertical alignment because the result could not be verified. Editing
+a text's characters adds `overrides: ["characters"]`, which FigCraft uses to
+keep text edits through instance swaps.
 
 Carrying every FigCraft-only property as an opaque `preserved_unrenderable`
 extension would give FigCraft lossless self-round-trips with current code but no
@@ -230,3 +244,6 @@ implementation.
   `nuif:question:figcraft-host-fit`.
 - Which FigCraft surface provides a stable snapshot of saved `Document` state rather
   than the presentation format returned by `node.get`?
+- Could `node.get` report vertical alignment, case, paragraph spacing and
+  indent, and OpenType features, so that plain text can be verified as
+  lossless?
