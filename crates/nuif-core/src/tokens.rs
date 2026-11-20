@@ -145,6 +145,23 @@ impl Document {
         self.schema_version = required_schema_version(self);
     }
 
+    /// Removes non-default mode values equal to the token's default-mode
+    /// value. Resolution is unchanged; adapters compare documents in this form.
+    pub fn collapse_redundant_mode_values(&mut self) {
+        let defaults: BTreeMap<EntityId, PropertyValue> = self
+            .tokens
+            .iter()
+            .map(|(id, token)| (*id, token.value.clone()))
+            .collect();
+        for collection in self.token_collections.values_mut() {
+            for (token, member) in &mut collection.tokens {
+                if let Some(default) = defaults.get(token) {
+                    member.mode_values.retain(|_, value| value != default);
+                }
+            }
+        }
+    }
+
     /// Returns the collection that contains `token`, if any.
     #[must_use]
     pub fn token_collection_of(&self, token: EntityId) -> Option<&TokenCollection> {

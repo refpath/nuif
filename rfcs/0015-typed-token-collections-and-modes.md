@@ -46,7 +46,9 @@ activation and theme-to-set mapping are adapter concerns.
   `Token.value` is its default-mode value, so a consumer unaware of collections
   still reads a valid value. `mode_values` holds values for non-default modes;
   a missing mode value means the default-mode value applies in that mode.
-  Flat tokens outside collections keep profile-0 semantics.
+  Flat tokens outside collections keep profile-0 semantics. A mode value
+  equal to the default-mode value resolves like an absent one; adapters and
+  comparisons use the collapsed form (`collapse_redundant_mode_values`).
 - **Types.** `color` is `{space: "srgb", r, g, b, a}` with finite real
   components in `[0, 1]`; `dimension` is a finite real length in CSS pixels;
   `number` is a finite real; `string` and `boolean` are the corresponding
