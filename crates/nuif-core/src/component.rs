@@ -19,11 +19,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// First document envelope version that carries component definitions,
 /// bindings and instance state.
 pub const COMPONENT_SCHEMA_VERSION: u32 = 5;
+pub const COMPONENT_COMPOSITION_SCHEMA_VERSION: u32 = 8;
 pub const MAX_COMPONENT_PARAMETERS: usize = 64;
 pub const MAX_ENUM_OPTIONS: usize = 256;
 pub const MAX_COMPONENT_VARIANTS: usize = 256;
 pub const MAX_OVERRIDES: usize = 1_024;
 pub const MAX_PARAMETER_NAME_BYTES: usize = 256;
+pub const MAX_SLOT_COMPONENTS: usize = 64;
 /// Nesting bound for instances inside component definitions.
 pub const MAX_INSTANCE_DEPTH: usize = 16;
 /// Bound on entities created by one expansion.
@@ -66,6 +68,11 @@ pub enum ParameterKind {
     Component {
         default: EntityId,
     },
+    /// A container whose authored children can be replaced by component instances.
+    Slot {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        preferred: Vec<EntityId>,
+    },
 }
 
 impl ParameterKind {
@@ -76,6 +83,7 @@ impl ParameterKind {
             Self::Text { default } => ParameterValue::Text(default.clone()),
             Self::Enum { default, .. } => ParameterValue::Enum(default.clone()),
             Self::Component { default } => ParameterValue::Component(*default),
+            Self::Slot { .. } => ParameterValue::Slot(Vec::new()),
         }
     }
 
@@ -83,7 +91,8 @@ impl ParameterKind {
         match (self, value) {
             (Self::Boolean { .. }, ParameterValue::Boolean(_))
             | (Self::Text { .. }, ParameterValue::Text(_))
-            | (Self::Component { .. }, ParameterValue::Component(_)) => true,
+            | (Self::Component { .. }, ParameterValue::Component(_))
+            | (Self::Slot { .. }, ParameterValue::Slot(_)) => true,
             (Self::Enum { options, .. }, ParameterValue::Enum(option)) => options.contains(option),
             _ => false,
         }
@@ -97,6 +106,8 @@ pub enum ParameterValue {
     Text(String),
     Enum(String),
     Component(EntityId),
+    /// Ordered, distinct component references; empty selects the slot default.
+    Slot(Vec<EntityId>),
 }
 
 /// One configuration of every enum parameter and the overrides it applies.
@@ -107,6 +118,18 @@ pub struct ComponentVariant {
     pub values: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Override>,
+    /// Container child of the component that holds this configuration's tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_tree: Option<EntityId>,
+}
+
+impl ComponentDefinition {
+    /// Immediate children used exclusively as configuration roots.
+    pub fn alternate_trees(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.variants
+            .iter()
+            .filter_map(|variant| variant.alternate_tree)
+    }
 }
 
 /// A property value applied to one entity of a definition tree.
@@ -270,6 +293,8 @@ pub enum BindingField {
     TextContent,
     /// A nested instance's component follows a component parameter.
     Component,
+    /// A frame's content follows a slot parameter.
+    Slot,
 }
 
 /// Parameter values and overrides of an `Instance` of a defined component.
@@ -373,6 +398,12 @@ fn variant_exists(
 }
 
 fn descends(document: &Document, ancestor: EntityId, target: EntityId) -> bool {
+    let alternate_trees = document
+        .entities
+        .get(&ancestor)
+        .and_then(|root| root.authored.component.as_ref())
+        .map(|definition| definition.alternate_trees().collect::<BTreeSet<_>>())
+        .unwrap_or_default();
     let mut stack = vec![ancestor];
     let mut seen = BTreeSet::new();
     while let Some(id) = stack.pop() {
@@ -383,6 +414,9 @@ fn descends(document: &Document, ancestor: EntityId, target: EntityId) -> bool {
             continue;
         };
         for child in &entity.children {
+            if alternate_trees.contains(child) {
+                continue;
+            }
             if *child == target {
                 return true;
             }
@@ -408,12 +442,31 @@ pub fn resolve_override_target(
         target = *step;
         if index + 1 < path.len() {
             match document.entities.get(step)?.kind {
-                EntityKind::Instance { component } => current = component,
+                EntityKind::Instance { component } => {
+                    let state = document.entities.get(step)?.authored.instance.as_ref();
+                    current = selected_tree(document, component, state);
+                }
                 _ => return None,
             }
         }
     }
     Some(target)
+}
+
+fn selected_tree(
+    document: &Document,
+    component: EntityId,
+    state: Option<&InstanceState>,
+) -> EntityId {
+    document
+        .entities
+        .get(&component)
+        .and_then(|entity| entity.authored.component.as_ref())
+        .and_then(|definition| {
+            selected_variant(definition, &resolved_parameters(definition, state))
+        })
+        .and_then(|variant| variant.alternate_tree)
+        .unwrap_or(component)
 }
 
 fn override_key(item: &Override) -> (&[EntityId], std::borrow::Cow<'static, str>) {
@@ -425,9 +478,42 @@ pub fn sort_overrides(overrides: &mut [Override]) {
     overrides.sort_by(|left, right| override_key(left).cmp(&override_key(right)));
 }
 
+fn slot_components_valid(document: &Document, components: &[EntityId]) -> bool {
+    components.len() <= MAX_SLOT_COMPONENTS
+        && components.iter().collect::<BTreeSet<_>>().len() == components.len()
+        && components.iter().all(|id| {
+            document.entities.get(id).is_some_and(|entity| {
+                entity.kind == EntityKind::Component && entity.authored.component.is_some()
+            })
+        })
+}
+
+fn parameter_references_valid(document: &Document, value: &ParameterValue) -> bool {
+    match value {
+        ParameterValue::Component(component) => document
+            .entities
+            .get(component)
+            .is_some_and(|entity| entity.kind == EntityKind::Component),
+        ParameterValue::Slot(components) => slot_components_valid(document, components),
+        _ => true,
+    }
+}
+
 fn override_fits(document: &Document, target: &Entity, value: &OverrideValue) -> bool {
     match value {
         OverrideValue::Text(_) => target.authored.text.is_some(),
+        OverrideValue::Layout(layout) if !layout.stack.is_default() => {
+            let mut diagnostics = Vec::new();
+            layout.validate_stack(target.id, &mut diagnostics);
+            diagnostics.is_empty()
+        }
+        OverrideValue::Stroke(Some(stroke)) if stroke.sides.is_some() => {
+            let mut layer = Entity::new(target.id, target.kind.clone());
+            layer.authored.visual.stroke = Some(*stroke);
+            let mut diagnostics = Vec::new();
+            super::validate_visual(&layer, &mut diagnostics);
+            diagnostics.is_empty()
+        }
         OverrideValue::Component(component) => {
             matches!(target.kind, EntityKind::Instance { .. })
                 && document
@@ -445,7 +531,9 @@ fn override_fits(document: &Document, target: &Entity, value: &OverrideValue) ->
                     .iter()
                     .find(|parameter| &parameter.name == name)
             })
-            .is_some_and(|parameter| parameter.kind.accepts(value)),
+            .is_some_and(|parameter| {
+                parameter.kind.accepts(value) && parameter_references_valid(document, value)
+            }),
         _ => true,
     }
 }
@@ -502,13 +590,12 @@ fn validate_overrides(
     }
 }
 
-fn validate_definition(
+fn validate_parameters(
     document: &Document,
-    entity: &Entity,
+    id: EntityId,
     definition: &ComponentDefinition,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let id = entity.id;
     let invalid =
         |message: String| Diagnostic::error("COMPONENT_PARAMETER_INVALID", message, Some(id));
     if definition.parameters.len() > MAX_COMPONENT_PARAMETERS {
@@ -549,9 +636,26 @@ fn validate_definition(
                     )));
                 }
             }
+            ParameterKind::Slot { preferred } => {
+                if !slot_components_valid(document, preferred) {
+                    diagnostics.push_capped(invalid(format!(
+                        "slot parameter {name:?} must prefer at most {MAX_SLOT_COMPONENTS} distinct defined components"
+                    )));
+                }
+            }
             ParameterKind::Boolean { .. } | ParameterKind::Text { .. } => {}
         }
     }
+}
+
+fn validate_definition(
+    document: &Document,
+    entity: &Entity,
+    definition: &ComponentDefinition,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let id = entity.id;
+    validate_parameters(document, id, definition, diagnostics);
     let enums = enum_parameters(definition);
     if definition.variants.len() > MAX_COMPONENT_VARIANTS {
         diagnostics.push_capped(Diagnostic::error(
@@ -561,6 +665,7 @@ fn validate_definition(
         ));
     }
     let mut combinations = BTreeSet::new();
+    let mut alternate_trees = BTreeSet::new();
     for variant in &definition.variants {
         let covers = variant.values.len() == enums.len()
             && variant.values.iter().all(|(name, option)| {
@@ -582,15 +687,29 @@ fn validate_definition(
                 Some(id),
             ));
         }
+        if let Some(tree) = variant.alternate_tree
+            && (!alternate_trees.insert(tree)
+                || !entity.children.contains(&tree)
+                || !document.entities.get(&tree).is_some_and(|branch| {
+                    branch.kind == EntityKind::Container && branch.authored.bindings.is_empty()
+                }))
+        {
+            diagnostics.push_capped(Diagnostic::error(
+                "COMPONENT_VARIANT_INVALID",
+                "a variant tree must be a distinct, unbound container child of its component",
+                Some(id),
+            ));
+        }
         validate_overrides(
             document,
-            id,
+            variant.alternate_tree.unwrap_or(id),
             &variant.overrides,
             id,
             "COMPONENT_OVERRIDE_INVALID",
             diagnostics,
         );
     }
+    validate_slot_targets(document, entity, definition, &alternate_trees, diagnostics);
     let mut stack = entity.children.clone();
     let mut seen = BTreeSet::new();
     while let Some(child) = stack.pop() {
@@ -606,6 +725,59 @@ fn validate_definition(
                 ));
             }
             stack.extend(descendant.children.iter().copied());
+        }
+    }
+}
+
+fn validate_slot_targets(
+    document: &Document,
+    component: &Entity,
+    definition: &ComponentDefinition,
+    alternate_trees: &BTreeSet<EntityId>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let slots: BTreeSet<_> = definition
+        .parameters
+        .iter()
+        .filter(|parameter| matches!(parameter.kind, ParameterKind::Slot { .. }))
+        .map(|parameter| parameter.name.as_str())
+        .collect();
+    if slots.is_empty() {
+        return;
+    }
+    for root in std::iter::once(component.id).chain(alternate_trees.iter().copied()) {
+        let mut pending = vec![root];
+        let mut seen = BTreeSet::new();
+        let mut bound = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(entity) = document.entities.get(&id) {
+                if let Some(name) = entity.authored.bindings.get(&BindingField::Slot)
+                    && !bound.insert(name.as_str())
+                {
+                    diagnostics.push_capped(Diagnostic::error(
+                        "COMPONENT_BINDING_INVALID",
+                        format!("slot {name:?} has multiple targets in tree {root}"),
+                        Some(id),
+                    ));
+                }
+                pending.extend(
+                    entity
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|child| !alternate_trees.contains(child)),
+                );
+            }
+        }
+        if bound != slots {
+            diagnostics.push_capped(Diagnostic::error(
+                "COMPONENT_BINDING_INVALID",
+                format!("each slot must have one target in tree {root}"),
+                Some(component.id),
+            ));
         }
     }
 }
@@ -652,13 +824,7 @@ fn validate_instance(
             .find(|parameter| &parameter.name == name);
         let valid = parameter.is_some_and(|parameter| {
             parameter.kind.accepts(value) && parameter.kind.default_value() != *value
-        }) && match value {
-            ParameterValue::Component(component) => document
-                .entities
-                .get(component)
-                .is_some_and(|entity| entity.kind == EntityKind::Component),
-            _ => true,
-        };
+        }) && parameter_references_valid(document, value);
         if !valid {
             diagnostics.push_capped(Diagnostic::error(
                 "INSTANCE_PARAMETER_INVALID",
@@ -678,7 +844,7 @@ fn validate_instance(
     }
     validate_overrides(
         document,
-        component,
+        selected_tree(document, component, Some(state)),
         &state.overrides,
         id,
         "INSTANCE_OVERRIDE_INVALID",
@@ -724,6 +890,10 @@ fn validate_bindings(
             BindingField::Component => {
                 matches!(parameter.kind, ParameterKind::Component { .. })
                     && matches!(entity.kind, EntityKind::Instance { .. })
+            }
+            BindingField::Slot => {
+                matches!(parameter.kind, ParameterKind::Slot { .. })
+                    && entity.kind == EntityKind::Container
             }
         });
         if !valid {
@@ -806,6 +976,7 @@ pub(super) fn validate_components(document: &Document, diagnostics: &mut Vec<Dia
             let mut found = Vec::new();
             for (id, (instance, _)) in &expansion.origins {
                 if let Some(entity) = expansion.document.entities.get(id) {
+                    entity.authored.layout.validate_stack(entity.id, &mut found);
                     super::validate_visual(entity, &mut found);
                     super::validate_text_style(entity, &mut found);
                     for diagnostic in found.drain(..) {
@@ -862,10 +1033,13 @@ fn component_cycle(document: &Document, component: EntityId) -> bool {
             if let EntityKind::Instance { component } = item.kind {
                 reached.push(component);
                 if let Some(state) = &item.authored.instance {
-                    reached.extend(state.parameters.values().filter_map(|value| match value {
-                        ParameterValue::Component(component) => Some(*component),
-                        _ => None,
-                    }));
+                    for value in state.parameters.values() {
+                        match value {
+                            ParameterValue::Component(component) => reached.push(*component),
+                            ParameterValue::Slot(slots) => reached.extend(slots),
+                            _ => {}
+                        }
+                    }
                     reached.extend(state.overrides.iter().filter_map(|item| match item.value {
                         OverrideValue::Component(component) => Some(component),
                         _ => None,
@@ -884,6 +1058,50 @@ fn component_cycle(document: &Document, component: EntityId) -> bool {
         }
     }
     false
+}
+
+pub(super) fn uses_component_composition(document: &Document) -> bool {
+    document.entities.values().any(|entity| {
+        entity
+            .authored
+            .component
+            .as_ref()
+            .is_some_and(|definition| {
+                definition.alternate_trees().next().is_some()
+                    || definition
+                        .parameters
+                        .iter()
+                        .any(|parameter| matches!(parameter.kind, ParameterKind::Slot { .. }))
+            })
+    })
+}
+
+pub(super) fn uses_extended_geometry(document: &Document) -> bool {
+    let uses = |overrides: &[Override]| {
+        overrides.iter().any(|item| match &item.value {
+            OverrideValue::Layout(layout) => !layout.stack.is_default(),
+            OverrideValue::Stroke(Some(stroke)) => stroke.sides.is_some(),
+            _ => false,
+        })
+    };
+    document.entities.values().any(|entity| {
+        let authored = &entity.authored;
+        !authored.layout.stack.is_default()
+            || authored
+                .visual
+                .stroke
+                .is_some_and(|stroke| stroke.sides.is_some())
+            || authored
+                .instance
+                .as_ref()
+                .is_some_and(|state| uses(&state.overrides))
+            || authored.component.as_ref().is_some_and(|definition| {
+                definition
+                    .variants
+                    .iter()
+                    .any(|variant| uses(&variant.overrides))
+            })
+    })
 }
 
 /// Instances expanded for evaluation.
@@ -971,11 +1189,21 @@ impl Expander<'_> {
             .as_ref()
             .ok_or_else(|| self.fail(format!("component {component} has no definition")))?;
         let values = resolved_parameters(definition, Some(state));
-        let variant = selected_variant(definition, &values)
-            .map_or(&[][..], |variant| variant.overrides.as_slice());
-        let layers = [variant, state.overrides.as_slice(), outer];
+        let variant = selected_variant(definition, &values);
+        let tree = variant
+            .and_then(|variant| variant.alternate_tree)
+            .unwrap_or(component);
+        let source = document
+            .entities
+            .get(&tree)
+            .ok_or_else(|| self.fail(format!("alternate tree {tree} is missing")))?;
+        let layers = [
+            variant.map_or(&[][..], |variant| variant.overrides.as_slice()),
+            state.overrides.as_slice(),
+            outer,
+        ];
 
-        let mut materialized = definition_entity.clone();
+        let mut materialized = source.clone();
         materialized.id = root.id;
         materialized.name.clone_from(&root.name);
         materialized.kind = EntityKind::Instance { component };
@@ -999,7 +1227,12 @@ impl Expander<'_> {
         materialized.authored.height = placement.height.clone();
         materialized.authored.grid_placement = placement.grid_placement;
         materialized.children = Vec::new();
-        for child in &definition_entity.children {
+        let inactive: BTreeSet<_> = definition.alternate_trees().collect();
+        for child in source
+            .children
+            .iter()
+            .filter(|child| !inactive.contains(child))
+        {
             let id = self.node(*child, &values, &layers, boundary)?;
             materialized.children.push(id);
         }
@@ -1043,6 +1276,35 @@ impl Expander<'_> {
                 _ => {}
             }
         }
+    }
+
+    fn slot_instance(
+        &mut self,
+        component: EntityId,
+        slot: &[EntityId],
+    ) -> Result<EntityId, ExpansionError> {
+        self.created += 1;
+        if self.created > MAX_MATERIALIZED_ENTITIES {
+            return Err(self.fail("slot expansion exceeds the materialized entity budget"));
+        }
+        let mut path = slot.to_vec();
+        path.push(component);
+        let id = materialized_id(self.top, &path);
+        if self.output.entities.contains_key(&id) {
+            return Err(self.fail(format!("materialized slot item id {id} collides")));
+        }
+        let definition = self
+            .document
+            .entities
+            .get(&component)
+            .ok_or_else(|| self.fail(format!("slot component {component} is missing")))?;
+        let mut root = Entity::new(id, EntityKind::Instance { component });
+        root.name.clone_from(&definition.name);
+        root.authored.width = definition.authored.width.clone();
+        root.authored.height = definition.authored.height.clone();
+        self.instance(&root, component, &InstanceState::default(), &[], &path)?;
+        self.origins.insert(id, (self.top, path));
+        Ok(id)
     }
 
     fn node(
@@ -1117,12 +1379,27 @@ impl Expander<'_> {
                 .instance(&entity, component, &state, &forwarded, &path)
                 .map(|()| id);
         }
-        let children = source.children.clone();
-        entity.children = Vec::with_capacity(children.len());
-        for child in children {
-            let child = self.node(child, values, layers, boundary)?;
-            entity.children.push(child);
-        }
+        let slot_components = source
+            .authored
+            .bindings
+            .get(&BindingField::Slot)
+            .and_then(|name| values.get(name))
+            .and_then(|value| match value {
+                ParameterValue::Slot(components) if !components.is_empty() => Some(components),
+                _ => None,
+            });
+        entity.children = if let Some(components) = slot_components {
+            components
+                .iter()
+                .map(|component| self.slot_instance(*component, &path))
+                .collect::<Result<_, _>>()?
+        } else {
+            source
+                .children
+                .iter()
+                .map(|child| self.node(*child, values, layers, boundary))
+                .collect::<Result<_, _>>()?
+        };
         self.output.entities.insert(id, entity);
         Ok(id)
     }
@@ -1164,6 +1441,14 @@ pub fn expand_instances(document: &Document) -> Result<Expansion, ExpansionError
         expander.top = entity.id;
         let state = entity.authored.instance.clone().unwrap_or_default();
         expander.instance(entity, component, &state, &[], &[])?;
+    }
+    // Alternate roots are authored children but only reachable in evaluation
+    // through a selected configuration's materialized instance.
+    for entity in expander.output.entities.values_mut() {
+        if let Some(definition) = &entity.authored.component {
+            let inactive: BTreeSet<_> = definition.alternate_trees().collect();
+            entity.children.retain(|child| !inactive.contains(child));
+        }
     }
     // Materialized entities resolve their token bindings in their own modes.
     expander.output.refresh_token_bindings();

@@ -63,6 +63,7 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `INSTANCE_VARIANT_MISSING` | error | component | model validation | An instance selects an enum configuration its component does not declare as a variant (RFC 0018). |
 | `LAYOUT_CONSTRAINT_FALLBACK` | warning | layout | layout evaluation | Profile zero evaluates a constraint family through its declared freeform fallback. |
 | `LAYOUT_FAMILY_PROFILE0_FALLBACK` | warning | layout | layout evaluation | Profile zero evaluates a flex family through its declared stack fallback. |
+| `LAYOUT_STACK_STYLE_INVALID` | error | model | model validation | Stack alignment and wrapping require the stack family, and the cross gap must be finite and non-negative. |
 | `LAYOUT_UNKNOWN_KIND_FALLBACK` | information | layout | layout evaluation | An unknown kind uses its declared container or leaf fallback geometry. |
 | `MODEL_ASSET_KEY_MISMATCH` | error | model | model validation | An asset map key differs from the asset's embedded identity. |
 | `MODEL_ASSET_VERSION_NOT_OPAQUE` | error | model | model validation | A newer asset schema is represented as a known rather than unknown kind. |
@@ -118,7 +119,6 @@ is undocumented, duplicated, stale, malformed or out of order.
 | `TEXT_LINE_HEIGHT_ESTIMATED` | warning | text | layout evaluation | A font-metrics line height uses the 1.2 em estimate because face metrics are not read (RFC 0017). |
 | `TEXT_LINE_HEIGHT_RULE_INVALID` | error | text | model validation | A percent line-height rule is non-finite or not positive (RFC 0017). |
 | `TEXT_METRICS_INVALID` | error | text | model validation | Text size or line height is not finite and positive. |
-| `TEXT_WRAP_NOT_EVALUATED` | warning | text | layout evaluation | Word wrapping is stored but evaluated without soft breaks (RFC 0017). |
 | `TOKEN_BINDING_MISSING` | error | token | model validation | A token binding names a token that does not exist or whose alias chain does not resolve (RFC 0019). |
 | `TOKEN_BINDING_STALE` | error | token | model validation | A bound property's literal differs from its token's value in the entity's modes; writers refresh bindings (RFC 0019). |
 | `TOKEN_BINDING_TARGET_INVALID` | error | token | model validation | An entity cannot carry the bound property, such as a text property without text or a stroke property without a stroke (RFC 0019). |

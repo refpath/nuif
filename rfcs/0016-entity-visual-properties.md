@@ -8,10 +8,9 @@ status: proposed
 
 Status: proposed research contract. The model, validation, envelope version,
 operation, layout behaviour, exporter refusals and the FigCraft layer mapping
-are implemented. Rendering is interim: hidden subtrees emit nothing, and every
-other non-default visual property is reported `unsupported` at its pointer
-while its subtree emits nothing, until the `nuif-render-visual-0` segment
-lands. No published conformance profile is claimed.
+are implemented. The CPU renderer follows the specified paint order for box and ellipse paint,
+including group opacity, rotation and clipping. It rejects scenes that exceed
+the live offscreen-layer budget.
 
 ## Motivation
 
@@ -89,24 +88,22 @@ structure has a fixed size and adds no resource limits.
 
 - **Layout:** hidden entities are skipped in freeform, stack and grid layout,
   in gap counts and in grid placement; no other visual property is read.
-- **Render:** until `nuif-render-visual-0` implements the paint order above
-  with opacity groups, rounded and rotated geometry, strokes and clip masks
-  under a bounded layer budget, every non-default visual property other than
-  visibility is reported `unsupported` and its subtree emits nothing. Drawing
-  it opaque or unrotated would be a forbidden substitution (spec 05).
+- **Render:** the CPU path allocates isolation surfaces for opacity groups
+  and descendant clips. Live RGBA isolation surfaces have a 128 MiB budget.
+  The renderer reports `LayerResourceLimit` if an allocation exceeds it.
+  Rounded and rotated shape coverage uses 16 fixed samples per pixel.
 - **Adapters:** every exporter that does not map a property refuses it with a
   property-level fidelity entry (`nuif_adapter::visual_issues`).
 
 ## Compatibility and loss
 
-Version 1 and 2 documents are unchanged. Corner smoothing, per-side strokes,
-dashes, caps and joins, multiple or gradient strokes, effects, blend modes,
+Version 1 and 2 documents are unchanged. [RFC 0020](0020-stack-arrangement-and-side-strokes.md) proposes per-side strokes.
+Corner smoothing, dashes, caps and joins, multiple or gradient strokes, effects, blend modes,
 masks, flips and skews are outside this RFC and stay unsupported or opaque.
 
 ## Security
 
-No new input surface or unbounded structure. The future render segment must
-bound live offscreen layers and clip masks with a typed resource error.
+No new input surface or unbounded structure. The renderer bounds live opacity and clipping surfaces with a typed resource error.
 
 ## Conformance
 
@@ -114,8 +111,8 @@ bound live offscreen layers and clip masks with a typed resource error.
 trip and byte-exact inverse, version transitions, every validation code with
 atomic refusal, radius clamping), `crates/nuif-layout/tests/hidden_entities.rs`
 (stack flow, gaps, grid cells, hidden roots, unchanged boxes for other
-properties), `crates/nuif-render/tests/visual_interim.rs` (hidden subtrees,
-reported and suppressed properties) and
+properties), `crates/nuif-render/tests/visual.rs` (hidden subtrees, group opacity,
+rotation, clipping and stroke paint order) and
 `crates/nuif-cli/tests/visual_properties_refused.rs` (seven exporters × six
 properties).
 

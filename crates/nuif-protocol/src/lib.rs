@@ -735,7 +735,9 @@ fn apply_operation(
                 .entities
                 .get_mut(entity)
                 .ok_or(ApplyError::EntityMissing { entity: *entity })?;
-            let previous = value.apply(&mut item.authored.visual);
+            let mut visual = *item.authored.visual;
+            let previous = value.apply(&mut visual);
+            item.authored.visual = visual.into();
             Ok(Operation::SetVisual {
                 entity: *entity,
                 value: previous,

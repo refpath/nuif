@@ -15,7 +15,9 @@ nuif-capture = { version = "0.0.1", path = "../nuif-capture" }
 nuif-canva = { version = "0.0.1", path = "../nuif-canva" }
 nuif-codec = { version = "0.0.0", path = "../nuif-codec" }
 nuif-core = { version = "0.0.1", path = "../nuif-core" }
+nuif-css-tokens = { version = "0.0.1", path = "../nuif-css-tokens" }
 nuif-dtcg = { version = "0.0.1", path = "../nuif-dtcg" }
+nuif-figcraft = { version = "0.0.1", path = "../nuif-figcraft" }
 nuif-font = { version = "0.0.1", path = "../nuif-font" }
 nuif-figma = { version = "0.0.1", path = "../nuif-figma" }
 nuif-html = { version = "0.0.1", path = "../nuif-html" }

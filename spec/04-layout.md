@@ -20,6 +20,14 @@ Axes support fixed, auto/intrinsic, min-content, max-content, fit-content, perce
 
 For the CSS-compatible stack/flex subset, `stretch` applies only when the item's cross-axis size is `auto`; an explicit fixed, intrinsic, percentage or fit-content cross size wins. `fill` is an explicit request for the available cross size regardless of the container's alignment. This distinction is covered by the Gate C foreign-reference regression.
 
+## Stack alignment and wrapping
+
+Envelope version 7 carries optional stack main-axis alignment and wrapping
+under `layout.stack`. The line formation, alignment and sizing rules are
+defined in [RFC 0020](../rfcs/0020-stack-arrangement-and-side-strokes.md).
+They use authored child order and the resolved inner box. An evaluator preserves
+stable child identity across line changes.
+
 ## Responsive rules
 
 Conditional authored values use predicates over declared evaluation features: viewport/container dimensions, orientation, input capability, theme/media preference and named application conditions. Predicates MUST be deterministic for a supplied evaluation context.

@@ -24,19 +24,26 @@ re-imports refresh the same layers in place.
 | FigCraft | NUIF |
 |---|---|
 | `SECTION` | freeform `Container` (a section with hidden contents reports `unsupported`) |
-| `FRAME` | `Container`; `layout.mode` `vertical`/`horizontal` → `Stack` column/row with `gap`, `padding` and `crossAlign` `min`/`center`/`max`; no auto layout → `Freeform` |
+| `FRAME` | `Container`; `layout.mode` `vertical`/`horizontal` → `Stack` column/row with `gap`, `padding`, `crossAlign` `min`/`center`/`max`, `mainAlign` and `wrap`; no auto layout → `Freeform` |
 | `RECTANGLE`, `ELLIPSE` | `Shape(Rectangle)`, `Shape(Ellipse)` |
 | sizing `fixed`, `hug`, `fill` | `Fixed(length)`, `Auto`, `Fill` |
 | `x`, `y` of root layers and children of non-auto-layout frames | authored position |
 | one plain solid fill `#RRGGBB(AA)` | `fill` (8-bit channels, exact in `f32`) |
 | `visible`, `opacity`, `cornerRadius` (number or four values), `clip` (frames) | `visual.visible`, `visual.opacity`, `visual.corner_radius`, `visual.clip_content` (RFC 0016) |
-| one plain solid stroke with `strokeWeight` and `strokeAlign` | `visual.stroke` |
+| one plain solid stroke with `strokeWeight`, `strokeAlign` and optional `strokeSides` on box geometry | `visual.stroke` |
 | `rotation` that is a multiple of 90° on a fixed-size layer outside auto layout | `visual.rotation` (negated: FigCraft turns counter-clockwise) with the unrotated box position |
 | plain single-style `TEXT` (see below) | `Text` with a linked face (RFC 0017), `approximated` |
 | standalone `COMPONENT` with boolean and text properties (see below) | `Component` with a definition (RFC 0018) |
-| `COMPONENT_SET` whose variants correspond | one `Component` with an enum parameter per variant property and variants |
+| `COMPONENT_SET` with complete variant trees and compatible properties | one `Component` with enum parameters, property overrides and alternate variant trees |
 | `INSTANCE` of a mapped component or variant | `Instance` with parameter values and overrides |
 | any other layer type (rich or styled text, non-fitting set, vector, group, …) | `Unknown` entity in namespace `org.figcraft.node` holding a fingerprint, `unsupported` |
+
+Main-axis alignment maps packed and distributed values. Wrapped stacks
+carry `crossGap` and `contentAlign`. Baseline alignment, reverse canvas
+stacking and inside strokes included in auto layout keep a layer outside
+this mapping. The synthetic native trial compares a fixed-size wrapped
+stack against FigCraft child boxes and verifies the reread after editing
+alignment and clearing per-side widths.
 
 ## Text
 
@@ -107,10 +114,9 @@ the instance, and the import compares that expansion with the host's
 children, reporting differences `approximated` at `children`.
 
 A `COMPONENT_SET` maps as one `Component` when every variant is a component
-named `Property=Value[, …]` with the same boolean and text properties, the
-variants set every variant property once and no configuration repeats, and
-each variant's layers correspond one to one (type and order) to the first
-variant's. The first variant is the default: its values are the enum
+named `Property=Value[, …]` with compatible shared properties, the variants
+set every variant property once and no configuration repeats. When the trees
+correspond one to one, the adapter represents their differences as overrides. The first variant is the default: its values are the enum
 defaults, its properties the component's and its layers the definition
 tree. Every other variant becomes a variant whose overrides are its
 differences: `fills`, layout, corners, strokes, clipping, visibility,
@@ -296,10 +302,24 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   edits emit exactly the changed keys; creation; each plan refusal; seven
   out-of-profile text shapes stay opaque; the edit bookkeeping is ignored.
 
+## Structural variants and slots
+
+The adapter retains an alternate tree when a fully observed variant's
+layers differ in type, non-instance name, order or cardinality. Instances can select
+those configurations. The host plan refuses edits to the definitions of
+structurally varied sets.
+
+A slot's declared preferences and target frame map to a slot parameter
+and binding. Replacement children map when they are distinct unmodified
+default instances of mapped components. Plans insert the selected list
+or restore default content. Slot declaration and frame binding edits
+stay on the host. The native trial verifies insertion, reread, an empty
+follow-up plan, and reset to the authored default.
+
 ## Not covered
 
-Rich text runs, text decoration, case, lists, features and variations;
-slot properties; vector geometry, effects, non-right-angle rotation and variable bindings on
-layers need further work before they can map to neutral semantics. Linked faces have no glyph bytes,
-so NUIF layout estimates their metrics and the CPU renderer draws nothing for
-them.
+Rich text runs, text decoration, case, lists, features, variations, arbitrary
+slot content, vector geometry, effects and
+rotation other than right angles remain outside the mapping. Linked faces
+use estimated layout metrics and a bundled Noto Sans preview subset. The
+render scene reports the substitution as `approximated`.

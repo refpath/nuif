@@ -64,6 +64,14 @@
       "evidence": ["research/items/harfbuzz-unicode.md", "research/items/text-rendering-reproducibility.md"]
     },
     {
+      "name": "icu_segmenter",
+      "role": "Unicode line-break opportunities for word wrapping",
+      "decision": "retain",
+      "alternatives": ["unicode-linebreak", "a local whitespace segmenter"],
+      "rationale": "ICU4X 2.4 supplies compiled line-break rules and dictionary data for complex scripts. NUIF uses the resulting opportunities with shaped advances and the resolved box width to select line breaks.",
+      "evidence": ["crates/nuif-text/src/wrap.rs", "rfcs/0017-linked-fonts-and-text-style.md"]
+    },
+    {
       "name": "json5",
       "role": "human-authored NUIF text parsing",
       "decision": "retain",

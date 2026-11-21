@@ -110,6 +110,7 @@ fn button_definition() -> ComponentDefinition {
             },
         ],
         variants: vec![ComponentVariant {
+            alternate_tree: None,
             values: BTreeMap::from([("Size".to_owned(), "Large".to_owned())]),
             overrides: vec![
                 Override {
@@ -548,4 +549,106 @@ fn parameter_overrides_set_nested_instance_values() {
         other => panic!("expected a refusal, got {other:?}"),
     };
     assert_eq!(codes, ["INSTANCE_OVERRIDE_INVALID"]);
+}
+
+#[test]
+fn structural_variant_and_slot_materialize_only_the_selected_content() {
+    use nuif_codec::Decoder as _;
+
+    let mut document = base();
+    let slot_id = EntityId::new(50);
+    let branch_id = EntityId::new(51);
+    let alternate_slot = EntityId::new(52);
+    for id in [slot_id, branch_id, alternate_slot] {
+        document
+            .entities
+            .insert(id, Entity::new(id, EntityKind::Container));
+    }
+    document
+        .entities
+        .get_mut(&BUTTON)
+        .unwrap()
+        .children
+        .extend([slot_id, branch_id]);
+    document
+        .entities
+        .get_mut(&branch_id)
+        .unwrap()
+        .children
+        .push(alternate_slot);
+    let mut definition = button_definition();
+    definition.variants[0].alternate_tree = Some(branch_id);
+    definition.variants[0].overrides.clear();
+    definition.parameters.push(ComponentParameter {
+        name: "Body".to_owned(),
+        kind: ParameterKind::Slot {
+            preferred: vec![CARD],
+        },
+    });
+    // CARD must neither reference BUTTON nor contain constraints that would
+    // make this slot content recursive.
+    document.entities.get_mut(&NESTED).unwrap().kind = EntityKind::Container;
+    let operations = vec![
+        Operation::SetComponentDefinition {
+            entity: BUTTON,
+            value: Some(definition),
+        },
+        Operation::SetComponentDefinition {
+            entity: CARD,
+            value: Some(ComponentDefinition::default()),
+        },
+        Operation::SetBindings {
+            entity: slot_id,
+            value: BTreeMap::from([(BindingField::Slot, "Body".to_owned())]),
+        },
+        Operation::SetBindings {
+            entity: alternate_slot,
+            value: BTreeMap::from([(BindingField::Slot, "Body".to_owned())]),
+        },
+        Operation::SetInstanceState {
+            entity: PLACED,
+            value: Some(InstanceState {
+                parameters: BTreeMap::from([
+                    ("Size".to_owned(), ParameterValue::Enum("Large".to_owned())),
+                    ("Body".to_owned(), ParameterValue::Slot(vec![CARD])),
+                ]),
+                overrides: Vec::new(),
+            }),
+        },
+    ];
+    let before = DeterministicCbor.encode(&document).unwrap();
+    let inverse = apply_patch_with_inverse(&mut document, &patch(operations)).unwrap();
+    assert_eq!(document.schema_version, 8);
+    let bytes = DeterministicCbor.encode(&document).unwrap();
+    assert_eq!(DeterministicCbor.decode(&bytes).unwrap(), document);
+    let expansion = expand_instances(&document).unwrap();
+    let entities = &expansion.document.entities;
+    let copy = materialized_id(PLACED, &[alternate_slot]);
+    let placed_card = materialized_id(PLACED, &[alternate_slot, CARD]);
+    assert_eq!(entities[&BUTTON].children, [LABEL, ICON, slot_id]);
+    assert_eq!(entities[&PLACED].children, [copy]);
+    assert_eq!(entities[&copy].children, [placed_card]);
+    assert_eq!(
+        entities[&placed_card].kind,
+        EntityKind::Instance { component: CARD }
+    );
+    assert!(!entities.contains_key(&materialized_id(PLACED, &[slot_id])));
+
+    let duplicate = patch(vec![Operation::SetInstanceState {
+        entity: PLACED,
+        value: Some(InstanceState {
+            parameters: BTreeMap::from([(
+                "Body".to_owned(),
+                ParameterValue::Slot(vec![CARD, CARD]),
+            )]),
+            overrides: Vec::new(),
+        }),
+    }]);
+    assert!(matches!(
+        apply_patch_with_inverse(&mut document, &duplicate),
+        Err(ApplyError::InvalidResult { codes }) if codes == ["INSTANCE_PARAMETER_INVALID"]
+    ));
+    assert_eq!(DeterministicCbor.encode(&document).unwrap(), bytes);
+    apply_patch_with_inverse(&mut document, &inverse).unwrap();
+    assert_eq!(DeterministicCbor.encode(&document).unwrap(), before);
 }

@@ -155,8 +155,7 @@ pub enum TextWrap {
     /// Hard line breaks only (profile 0).
     #[default]
     None,
-    /// Word wrapping is intended; evaluation stays no-soft-wrap and reports
-    /// `approximated` when a line exceeds the box.
+    /// Insert soft breaks at Unicode line break opportunities within the resolved width.
     Word,
 }
 

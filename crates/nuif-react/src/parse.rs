@@ -142,6 +142,20 @@ fn parse_element(
     if depth > MAX_JSX_DEPTH {
         return Err(AdapterError::DepthLimit);
     }
+    let (id, is_container) = parse_authored_element(node, source, parent, is_root, state)?;
+    if is_container {
+        parse_container_children(node, source, id, depth, state)?;
+    }
+    Ok(id)
+}
+
+fn parse_authored_element(
+    node: Node<'_>,
+    source: &str,
+    parent: Option<EntityId>,
+    is_root: bool,
+    state: &mut ParseState,
+) -> Result<(EntityId, bool), AdapterError> {
     if node.kind() != "jsx_element" {
         return Err(AdapterError::InvalidValue {
             pointer: "/entities".to_owned(),
@@ -229,10 +243,7 @@ fn parse_element(
     }
     let is_container = entity.kind == EntityKind::Container;
     state.document.entities.insert(id, entity);
-    if is_container {
-        parse_container_children(node, source, id, depth, state)?;
-    }
-    Ok(id)
+    Ok((id, is_container))
 }
 
 #[expect(

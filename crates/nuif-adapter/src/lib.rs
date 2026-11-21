@@ -35,6 +35,23 @@ pub fn document_visual_issues(document: &Document) -> Vec<FidelityEntry> {
     document.entities.values().flat_map(visual_issues).collect()
 }
 
+/// Fidelity entries for authored stack rules outside an export profile.
+#[must_use]
+pub fn document_stack_issues(document: &Document) -> Vec<FidelityEntry> {
+    document
+        .entities
+        .values()
+        .filter(|entity| !entity.authored.layout.stack.is_default())
+        .map(|entity| FidelityEntry {
+            target: CorrespondenceTarget::Entity { id: entity.id },
+            pointer: format!("/entities/{}/authored/layout/stack", entity.id),
+            status: Fidelity::Unsupported {
+                reason: "stack alignment or wrapping is outside this profile".to_owned(),
+            },
+        })
+        .collect()
+}
+
 /// One `unsupported` entry per component definition, binding set and
 /// instance state (RFC 0018), for exporters whose profile does not map them.
 #[must_use]

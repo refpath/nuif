@@ -112,10 +112,10 @@ reported.
 
 ## Compatibility and loss
 
-Documents without these fields keep their bytes and evaluation. Slots,
-exposed nested instance properties, number and token parameters, override
-of names and interactions, and component libraries across documents are
-separate work. Structurally different variants have no representation.
+Documents without these fields keep their bytes and evaluation. [RFC 0021](0021-structural-variants-and-slots.md) extends this representation
+with alternate variant trees and slots. Exposed nested instance properties,
+number and token parameters, overrides of names and interactions, and
+component libraries across documents remain separate work.
 
 ## Security
 

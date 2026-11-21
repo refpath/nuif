@@ -188,9 +188,7 @@ fn evaluate_case(oracle: &GoldenCase) -> Result<CaseEvidence, String> {
         .iter()
         .find_map(|command| match command {
             DrawCommand::Text { run, outlines, .. } => Some((run.as_ref(), outlines.as_ref())),
-            DrawCommand::Rect { .. } | DrawCommand::Ellipse { .. } | DrawCommand::Image { .. } => {
-                None
-            }
+            _ => None,
         })
         .ok_or_else(|| format!("{} case did not lower text", oracle.label))?;
     let outline = outlines

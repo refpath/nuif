@@ -328,12 +328,12 @@ pub fn export_page(
             "one or more page children are missing",
         );
     }
-    report
-        .fidelity
-        .extend(nuif_adapter::document_visual_issues(document));
-    report
-        .fidelity
-        .extend(nuif_adapter::document_component_issues(document));
+    report.fidelity.extend(
+        nuif_adapter::document_visual_issues(document)
+            .into_iter()
+            .chain(nuif_adapter::document_component_issues(document))
+            .chain(nuif_adapter::document_stack_issues(document)),
+    );
     if !report.is_lossless() {
         return Err(AdapterError::UnsupportedProfile {
             reason: "one or more document properties are outside the bounded Canva page profile"

@@ -1603,7 +1603,10 @@ mod tests {
                 }
                 nuif_render::DrawCommand::Rect { .. }
                 | nuif_render::DrawCommand::Ellipse { .. }
-                | nuif_render::DrawCommand::Image { .. } => None,
+                | nuif_render::DrawCommand::Image { .. }
+                | nuif_render::DrawCommand::BeginVisual { .. }
+                | nuif_render::DrawCommand::ClipChildren { .. }
+                | nuif_render::DrawCommand::EndVisual { .. } => None,
             })
             .unwrap();
         assert_eq!(run.0.variation_coordinates.len(), 2);

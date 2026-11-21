@@ -234,6 +234,7 @@ fn fidelity_trials() -> Result<(Vec<Value>, bool), String> {
                 height: 8.0,
             },
         );
+        document.roots.push(entity.id);
         document.entities.insert(entity.id, entity);
     }
     let scene = build_scene(&document, &layout, &EvaluationContext::viewport(8.0, 8.0))

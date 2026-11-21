@@ -823,6 +823,7 @@ fn layer_plans_write_identity_update_create_and_reorder() {
         },
         width: 2.0,
         align: nuif_core::StrokeAlign::Center,
+        sides: None,
     });
     visual.visible = false;
     stroked.normalize_schema_version();
@@ -1737,7 +1738,7 @@ fn variant_plans_switch_and_create_from_sets() {
 }
 
 #[test]
-fn sets_whose_variants_differ_in_structure_stay_opaque() {
+fn incomplete_or_duplicate_variant_snapshots_stay_opaque() {
     let mut snapshot = complete_snapshot(&parse_node_snapshot(SET.as_bytes()).unwrap());
     let large = &mut snapshot.roots[0]["children"][1];
     let extra = large["children"][1].clone();
@@ -2865,4 +2866,79 @@ fn nested_instance_values_map_to_parameter_overrides() {
     .unwrap();
     assert_eq!(plan.steps.len(), 1);
     assert_eq!(plan.steps[0].params["group"], json!("props"));
+}
+
+#[test]
+fn structural_variants_preserve_separate_trees_and_plan_instance_selection() {
+    use nuif_core::{EntityKind, ParameterValue};
+    let (source, supplement) = set_fixture();
+    let mut snapshot = complete_snapshot(&source);
+    let large = &mut snapshot.roots[0]["children"][1];
+    large["children"].as_array_mut().unwrap().push(json!({
+        "id": 22, "type": "RECTANGLE", "name": "Large-only badge", "width": 15, "height": 10
+    }));
+    large.as_object_mut().unwrap().remove("childCount");
+    let shown = snapshot
+        .roots
+        .iter_mut()
+        .find(|root| root["id"] == 9)
+        .unwrap();
+    shown["children"].as_array_mut().unwrap().push(json!({
+        "id": 23, "type": "RECTANGLE", "name": "Large-only badge", "width": 15, "height": 10
+    }));
+
+    let original =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let mapping = &original.correspondence.nodes;
+    let definition = &original.document.entities[&mapping["5"]];
+    let branch = mapping["6"];
+    assert_eq!(definition.kind, EntityKind::Component);
+    assert_eq!(
+        definition.authored.component.as_ref().unwrap().variants[0].alternate_tree,
+        Some(branch)
+    );
+    let instance = &original.document.entities[&mapping["9"]];
+    let expanded = nuif_core::expand_instances(&original.document)
+        .unwrap()
+        .document;
+    assert_eq!(expanded.entities[&instance.id].children.len(), 3);
+    assert!(
+        expanded
+            .entities
+            .contains_key(&nuif_core::materialized_id(instance.id, &[mapping["22"]]))
+    );
+
+    let options = HostOptions::default();
+    let link = plan_nodes_with(
+        &original.document,
+        &snapshot,
+        &original.correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .unwrap();
+    let host = simulate_node_plan(&snapshot, &link).unwrap();
+    let mut wanted = original.document.clone();
+    let instance = wanted.entities.get_mut(&mapping["12"]).unwrap();
+    instance.authored.instance = Some(nuif_core::InstanceState {
+        parameters: BTreeMap::from([("Size".to_owned(), ParameterValue::Enum("Large".to_owned()))]),
+        overrides: Vec::new(),
+    });
+    let plan = plan_nodes_with(
+        &wanted,
+        &host,
+        &link.planned_correspondence,
+        &options,
+        Some(&supplement),
+    )
+    .unwrap();
+    let simulated = simulate_node_plan(&host, &plan).unwrap();
+    let imported =
+        import_nodes_with(&simulated, &plan.planned_correspondence, Some(&supplement)).unwrap();
+    assert_eq!(imported.document, wanted);
+    wanted.entities.get_mut(&branch).unwrap().name = Some("Forbidden branch edit".to_owned());
+    assert!(matches!(
+        plan_nodes_with(&wanted, &host, &link.planned_correspondence, &options, Some(&supplement)),
+        Err(AdapterError::UnsupportedDocument(reason)) if reason.contains("structurally varied")
+    ));
 }

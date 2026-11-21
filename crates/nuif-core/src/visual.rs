@@ -4,8 +4,9 @@
 //! encodings at its default, so documents that use none of them keep their
 //! bytes. A document that uses any of them needs envelope version 3.
 
-use super::{Color, Diagnostic, DiagnosticSink, Document, Entity, EntityKind, ShapeKind};
-use serde::{Deserialize, Serialize};
+use super::{Color, Diagnostic, DiagnosticSink, Document, Edges, Entity, EntityKind, ShapeKind};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::ops::{Deref, DerefMut};
 
 /// First document envelope version that carries entity visual properties.
 pub const VISUAL_PROPERTIES_SCHEMA_VERSION: u32 = 3;
@@ -77,21 +78,78 @@ pub struct VisualProperties {
 
 impl Default for VisualProperties {
     fn default() -> Self {
-        Self {
-            visible: true,
-            opacity: 1.0,
-            rotation: 0.0,
-            corner_radius: CornerRadii::default(),
-            stroke: None,
-            clip_content: false,
-        }
+        Self::DEFAULT
     }
 }
 
 impl VisualProperties {
+    const DEFAULT: Self = Self {
+        visible: true,
+        opacity: 1.0,
+        rotation: 0.0,
+        corner_radius: CornerRadii {
+            top_left: 0.0,
+            top_right: 0.0,
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+        },
+        stroke: None,
+        clip_content: false,
+    };
+
     #[must_use]
     pub fn is_default(&self) -> bool {
-        self == &Self::default()
+        self == &Self::DEFAULT
+    }
+}
+
+/// Stores non-default visual properties without increasing every entity's
+/// inline allocation. Its wire representation is the visual property record.
+#[derive(Clone, Debug, Default)]
+pub struct AuthoredVisual(Option<Box<VisualProperties>>);
+
+impl AuthoredVisual {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.deref().is_default()
+    }
+}
+
+impl From<VisualProperties> for AuthoredVisual {
+    fn from(visual: VisualProperties) -> Self {
+        Self((!visual.is_default()).then(|| Box::new(visual)))
+    }
+}
+
+impl Deref for AuthoredVisual {
+    type Target = VisualProperties;
+
+    fn deref(&self) -> &VisualProperties {
+        self.0.as_deref().unwrap_or(&VisualProperties::DEFAULT)
+    }
+}
+
+impl DerefMut for AuthoredVisual {
+    fn deref_mut(&mut self) -> &mut VisualProperties {
+        self.0.get_or_insert_with(Box::default)
+    }
+}
+
+impl PartialEq for AuthoredVisual {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Serialize for AuthoredVisual {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.deref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AuthoredVisual {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        VisualProperties::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -131,7 +189,7 @@ impl CornerRadii {
     }
 }
 
-/// One solid, uniform stroke. It never affects layout and paints above the
+/// One solid stroke. It never affects layout and paints above the
 /// entity's children.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +198,9 @@ pub struct Stroke {
     /// Finite and non-negative; zero paints nothing but is retained.
     pub width: f64,
     pub align: StrokeAlign,
+    /// Per-side widths for box geometry, in top/right/bottom/left order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<Edges>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -199,6 +260,9 @@ pub(super) fn validate_visual(entity: &Entity, diagnostics: &mut Vec<Diagnostic>
     numbers.extend(visual.corner_radius.values());
     if let Some(stroke) = &visual.stroke {
         numbers.push(stroke.width);
+        if let Some(sides) = stroke.sides {
+            numbers.extend([sides.top, sides.right, sides.bottom, sides.left]);
+        }
         numbers.extend(
             [
                 stroke.color.red,
@@ -246,7 +310,13 @@ pub(super) fn validate_visual(entity: &Entity, diagnostics: &mut Vec<Diagnostic>
         ));
     }
     if let Some(stroke) = &visual.stroke {
-        if stroke.width < 0.0 {
+        if stroke.width < 0.0
+            || stroke.sides.is_some_and(|sides| {
+                [sides.top, sides.right, sides.bottom, sides.left]
+                    .into_iter()
+                    .any(|width| width < 0.0)
+            })
+        {
             diagnostics.push_capped(error(
                 "VISUAL_STROKE_WIDTH_NEGATIVE",
                 "stroke width must be non-negative",
@@ -267,7 +337,12 @@ pub(super) fn validate_visual(entity: &Entity, diagnostics: &mut Vec<Diagnostic>
                 "stroke colour channels must be within [0, 1]",
             ));
         }
-        if entity.kind == EntityKind::Text {
+        if stroke.sides.is_some() && !radius_allowed(&entity.kind) {
+            diagnostics.push_capped(error(
+                "VISUAL_STROKE_KIND_INVALID",
+                "per-side strokes require box geometry",
+            ));
+        } else if entity.kind == EntityKind::Text {
             diagnostics.push_capped(error(
                 "VISUAL_STROKE_KIND_INVALID",
                 "text strokes are outside RFC 0016",

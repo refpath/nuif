@@ -26,6 +26,12 @@ const WARMUP_INVOCATIONS: usize = 3;
 const MAX_ALLOCATED_BYTES_PER_INVOCATION: usize = 256 * 1024 * 1024;
 const FOREIGN_PENPOT: &[u8] =
     include_bytes!("../../../../conformance/foreign/penpot/fixture.penpot");
+const CSS_TOKENS_SOURCE: &str = ":root { --surface: #ffffff; --radius: 6px; }
+.dark { --surface: #171717; }";
+const FIGCRAFT_VARIABLES: &[u8] =
+    include_bytes!("../../../../adapters/figcraft/fixtures/variables-list.json");
+const FIGCRAFT_NODES: &[u8] =
+    include_bytes!("../../../../adapters/figcraft/fixtures/nodes-card.json");
 const ADAPTER_INDEX: &str = include_str!("../../../../adapters/index.json");
 
 #[derive(Debug, Serialize)]
@@ -907,6 +913,9 @@ fn main() {
             },
         ),
     ];
+    cases.extend(measure_css_tokens());
+    cases.extend(measure_figcraft_variables());
+    cases.extend(measure_figcraft_nodes());
     cases.sort_by_key(|case| case.name);
     let adapter_coverage = adapter_benchmark_coverage(&cases);
     let passed = cases.iter().all(|case| case.passed) && adapter_coverage.passed;
@@ -950,6 +959,9 @@ fn main() {
             "penpot_bytes": penpot_exported.bytes.len(),
             "foreign_penpot_bytes": FOREIGN_PENPOT.len(),
             "figma_snapshot_bytes": figma_snapshot.len(),
+            "css_tokens_bytes": CSS_TOKENS_SOURCE.len(),
+            "figcraft_variables_bytes": FIGCRAFT_VARIABLES.len(),
+            "figcraft_nodes_bytes": FIGCRAFT_NODES.len(),
             "canva_snapshot_bytes": canva_snapshot.len(),
             "web_accessibility_bytes": accessibility_projection.html.len(),
             "web_behavior_bytes": behavior_projection.html.len()
@@ -977,6 +989,167 @@ fn main() {
     if !passed {
         std::process::exit(1);
     }
+}
+
+fn measure_css_tokens() -> [CaseReport; 2] {
+    let profile = nuif_css_tokens::CssTokenProfile {
+        collections: vec![nuif_css_tokens::CollectionProfile {
+            name: "Theme".to_owned(),
+            modes: vec!["Light".to_owned(), "Dark".to_owned()],
+        }],
+        scopes: vec![
+            nuif_css_tokens::ModeScope {
+                selector: ":root".to_owned(),
+                collection: None,
+                mode: None,
+            },
+            nuif_css_tokens::ModeScope {
+                selector: ".dark".to_owned(),
+                collection: None,
+                mode: Some("Dark".to_owned()),
+            },
+        ],
+        root_font_size_px: None,
+        string_tokens: Vec::new(),
+    };
+    let imported = nuif_css_tokens::import_source(CSS_TOKENS_SOURCE, &profile).unwrap();
+    let mut edited = imported.document.clone();
+    edited
+        .tokens
+        .values_mut()
+        .find(|token| token.name == "radius")
+        .unwrap()
+        .value = PropertyValue::Real(8.0);
+    let scale = edited.tokens.len();
+    [
+        measure_adapter(
+            nuif_css_tokens::PROFILE_NAME,
+            "import",
+            "adapter_css_tokens_import",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let imported = nuif_css_tokens::import_source(
+                    black_box(CSS_TOKENS_SOURCE),
+                    black_box(&profile),
+                )
+                .unwrap();
+                imported.document.tokens.len() as u64
+            },
+        ),
+        measure_adapter(
+            nuif_css_tokens::PROFILE_NAME,
+            "synchronize",
+            "adapter_css_tokens_sync",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let synchronized = nuif_css_tokens::synchronize(
+                    black_box(&imported.retentive),
+                    black_box(&edited),
+                    black_box(&profile),
+                )
+                .unwrap();
+                synchronized.source.len() as u64 ^ synchronized.edits.len() as u64
+            },
+        ),
+    ]
+}
+
+fn measure_figcraft_variables() -> [CaseReport; 2] {
+    let snapshot = nuif_figcraft::parse_snapshot(FIGCRAFT_VARIABLES).unwrap();
+    let correspondence = nuif_figcraft::VariablesCorrespondence::default();
+    let imported = nuif_figcraft::import_snapshot(&snapshot, &correspondence).unwrap();
+    let mut edited = imported.document;
+    edited
+        .tokens
+        .values_mut()
+        .find(|token| token.name == "radius-md")
+        .unwrap()
+        .value = PropertyValue::Real(8.0);
+    let scale = snapshot.variables.len();
+    [
+        measure_adapter(
+            nuif_figcraft::PROFILE_NAME,
+            "import",
+            "adapter_figcraft_variables_import",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let snapshot =
+                    nuif_figcraft::parse_snapshot(black_box(FIGCRAFT_VARIABLES)).unwrap();
+                let imported =
+                    nuif_figcraft::import_snapshot(&snapshot, black_box(&correspondence)).unwrap();
+                imported.document.tokens.len() as u64
+            },
+        ),
+        measure_adapter(
+            nuif_figcraft::PROFILE_NAME,
+            "export",
+            "adapter_figcraft_variables_plan",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let plan = nuif_figcraft::plan_variables(
+                    black_box(&edited),
+                    black_box(&snapshot),
+                    black_box(&imported.correspondence),
+                )
+                .unwrap();
+                plan.steps.len() as u64
+            },
+        ),
+    ]
+}
+
+fn measure_figcraft_nodes() -> [CaseReport; 2] {
+    let snapshot = nuif_figcraft::parse_node_snapshot(FIGCRAFT_NODES).unwrap();
+    let correspondence = nuif_figcraft::NodeCorrespondence::default();
+    let options = nuif_figcraft::HostOptions::default();
+    let imported = nuif_figcraft::import_nodes(&snapshot, &correspondence).unwrap();
+    let mut edited = imported.document;
+    let root = edited.roots[0];
+    edited.entities.get_mut(&root).unwrap().authored.layout.gap = 12.0;
+    let scale = edited.entities.len();
+    [
+        measure_adapter(
+            nuif_figcraft::NODES_PROFILE_NAME,
+            "import",
+            "adapter_figcraft_nodes_import",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let snapshot =
+                    nuif_figcraft::parse_node_snapshot(black_box(FIGCRAFT_NODES)).unwrap();
+                let imported =
+                    nuif_figcraft::import_nodes(&snapshot, black_box(&correspondence)).unwrap();
+                imported.document.entities.len() as u64
+            },
+        ),
+        measure_adapter(
+            nuif_figcraft::NODES_PROFILE_NAME,
+            "export",
+            "adapter_figcraft_nodes_plan",
+            scale,
+            20,
+            500_000_000,
+            || {
+                let plan = nuif_figcraft::plan_nodes(
+                    black_box(&edited),
+                    black_box(&snapshot),
+                    black_box(&imported.correspondence),
+                    black_box(&options),
+                )
+                .unwrap();
+                plan.steps.len() as u64
+            },
+        ),
+    ]
 }
 
 fn adapter_benchmark_coverage(cases: &[CaseReport]) -> AdapterCoverage {

@@ -1,14 +1,12 @@
-//! RFC 0017 text in layout and render: name-only faces estimate in layout and
-//! draw nothing; text colour reaches the draw command; unrendered style is
-//! reported.
+//! RFC 0017 text metrics and CPU preview for linked faces and styled runs.
 
 use nuif_core::{
     Asset, AssetId, AssetKind, AssetPortability, Color, ColorSpace, Document, Entity, EntityId,
-    EntityKind, FontAsset, FontFaceName, LineHeightRule, LineHeightSnap, TextContent, TextLength,
-    TextStyle,
+    EntityKind, FontAsset, FontFaceName, LineHeightRule, LineHeightSnap, TextAlign, TextContent,
+    TextLength, TextStyle, TextVerticalAlign,
 };
 use nuif_layout::{EvaluationContext, evaluate};
-use nuif_render::{DrawCommand, build_scene};
+use nuif_render::{DrawCommand, RenderTarget, build_scene, render_cpu};
 use std::collections::BTreeMap;
 
 const LABEL: EntityId = EntityId::new(3);
@@ -96,7 +94,7 @@ fn context() -> EvaluationContext {
 }
 
 #[test]
-fn name_only_faces_estimate_layout_and_draw_nothing() {
+fn name_only_face_renders_with_attributed_preview_font() {
     let (text, asset) = linked();
     let document = document(text, Some(asset));
     let layout = evaluate(&document, &context());
@@ -112,15 +110,32 @@ fn name_only_faces_estimate_layout_and_draw_nothing() {
     assert!((label.width - (36.0 - 1.2)).abs() < 1e-9, "{}", label.width);
     assert_eq!(label.height, 14.0);
     let scene = build_scene(&document, &layout, &context()).unwrap();
+    let [DrawCommand::Text { run, position, .. }] = scene.commands.as_slice() else {
+        panic!("expected one linked-font preview run");
+    };
+    assert_eq!(run.font.family, "Noto Sans");
+    assert_eq!(run.text, "Hello");
+    assert!(run.glyphs.iter().all(|glyph| glyph.glyph_id != 0));
+    assert_eq!(position.letter_spacing, -0.24);
+    assert!(scene.fidelity.iter().any(|entry| entry.pointer
+        == format!("/entities/{LABEL}/authored/text")
+        && matches!(entry.status, nuif_core::Fidelity::Approximated { .. })));
+    let raster = render_cpu(
+        &scene,
+        RenderTarget {
+            width: 200,
+            height: 100,
+            scale_factor: 1.0,
+        },
+    )
+    .unwrap();
     assert!(
-        scene
-            .commands
+        raster
+            .rgba
+            .as_chunks::<4>()
+            .0
             .iter()
-            .all(|command| !matches!(command, DrawCommand::Text { .. }))
-    );
-    assert!(
-        scene.fidelity.iter().any(|entry| entry.pointer
-            == format!("/entities/{LABEL}/authored/text/style/letter_spacing"))
+            .any(|pixel| pixel[0] < 128)
     );
 }
 
@@ -145,4 +160,71 @@ fn text_colour_reaches_the_draw_command() {
         })
         .expect("a text command");
     assert_eq!(color, nuif_render::Color::from(red));
+}
+
+#[test]
+fn styled_text_offsets_and_spacing_reach_the_raster() {
+    let mut text = pinned(None);
+    text.line_height = Some(12.0);
+    text.style.align = TextAlign::Right;
+    text.style.vertical_align = TextVerticalAlign::Bottom;
+    text.style.letter_spacing = TextLength::Px(5.0);
+    let mut document = document(text, None);
+    let authored = &mut document.entities.get_mut(&LABEL).unwrap().authored;
+    authored.width = nuif_core::SizeIntent::Fixed(40.0);
+    authored.height = nuif_core::SizeIntent::Fixed(20.0);
+    let context = context();
+    let layout = evaluate(&document, &context);
+    let scene = build_scene(&document, &layout, &context).unwrap();
+    let raster = render_cpu(
+        &scene,
+        RenderTarget {
+            width: 40,
+            height: 20,
+            scale_factor: 1.0,
+        },
+    )
+    .unwrap();
+    let pixel = |x: usize, y: usize| raster.rgba[(y * 40 + x) * 4];
+    assert_eq!(pixel(10, 3), 255);
+    assert_eq!(pixel(12, 10), 0);
+    assert_eq!(pixel(22, 10), 255);
+    assert_eq!(pixel(27, 10), 0);
+}
+
+#[test]
+fn word_wrapping_uses_the_resolved_width_for_layout_and_raster_lines() {
+    let mut text = pinned(None);
+    text.content = "AA BB CCCC".to_owned();
+    text.style.wrap = nuif_core::TextWrap::Word;
+    let mut document = document(text, None);
+    document.entities.get_mut(&LABEL).unwrap().authored.width = nuif_core::SizeIntent::Fixed(25.0);
+    let context = context();
+    let layout = evaluate(&document, &context);
+    assert_eq!(layout.boxes[&LABEL].height, 30.0);
+    let scene = build_scene(&document, &layout, &context).unwrap();
+    let lines: Vec<_> = scene
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            DrawCommand::Text { rect, run, .. } => Some((run.text.as_str(), rect.y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [("AA", 0.0), ("BB", 10.0), ("CCCC", 20.0)]);
+    let raster = render_cpu(
+        &scene,
+        RenderTarget {
+            width: 40,
+            height: 40,
+            scale_factor: 1.0,
+        },
+    )
+    .unwrap();
+    let pixel = |x: usize, y: usize| raster.rgba[(y * 40 + x) * 4];
+    for y in [2, 12, 22] {
+        assert_eq!(pixel(2, y), 0);
+    }
+    assert_eq!(pixel(28, 22), 255);
+    assert_eq!(pixel(2, 32), 255);
 }

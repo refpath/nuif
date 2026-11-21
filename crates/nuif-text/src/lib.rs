@@ -1,5 +1,9 @@
 #![doc = "Pinned profile-0 font resources and deterministic resolved text shaping."]
 
+mod wrap;
+
+pub use wrap::{estimated_wrapped_line_count, shape_wrapped_lines};
+
 use harfrust::{
     Direction, Feature, FontRef as HarfFontRef, Language, NormalizedCoord, SerializeFlags,
     ShapeOptions, ShaperData, ShaperInstance, UnicodeBuffer,
@@ -23,6 +27,29 @@ pub const PINNED_FONT_NAME: &str = "Ahem";
 pub const PINNED_FONT_VERSION: &str = "1.50";
 pub const PINNED_FONT_SHA256: &str =
     "f0a92cd0cc45735591c9b5b1fa8aecd5194e8dc518895ca22af94a46c23550dc";
+pub const PREVIEW_FONT_SHA256: &str =
+    "b0f37158d5c2493103be946645093b531c4a60dd1e0aa2aa822ff27312b087ec";
+
+/// Opens the embedded preview face used for name-only fonts.
+///
+/// # Errors
+///
+/// Returns a typed font error if the embedded resource fails verification.
+pub fn preview_font() -> Result<&'static ResourceFont<'static>, TextError> {
+    static FONT: std::sync::OnceLock<Result<ResourceFont<'static>, TextError>> =
+        std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        ResourceFont::new(
+            include_bytes!("../assets/NotoSans-preview.ttf"),
+            PREVIEW_FONT_SHA256,
+            "Noto Sans",
+            "OFL-1.1",
+        )
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
 pub const PINNED_FONT_ASCENDER: i32 = 800;
 pub const SHAPER_NAME: &str = "HarfRust";
 pub const SHAPER_VERSION: &str = "0.13.3";
@@ -709,6 +736,18 @@ impl<'a> PackagedResourceFont<'a> {
             _ => Err(TextError::InvalidResourceFont(
                 "declared font decoder profile is unsupported".to_owned(),
             )),
+        }
+    }
+
+    /// Shapes one logical line through the selected profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns the selected decoder's typed failures.
+    pub fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedRun, TextError> {
+        match self {
+            Self::Static(font) => font.shape(request),
+            Self::VariableTrueType(font) => font.shape(request).map(|shaped| shaped.run),
         }
     }
 

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 font-test-data.workspace = true
 harfrust.workspace = true
+icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 nuif-font = { version = "0.0.1", path = "../nuif-font" }
 serde.workspace = true
 sha2.workspace = true

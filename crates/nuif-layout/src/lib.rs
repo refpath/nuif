@@ -2,12 +2,13 @@
 
 use nuif_core::{
     Align, AssetId, AssetKind, Diagnostic, Document, Entity, EntityId, EntityKind, Fidelity,
-    FlowDirection, GridArea, GridTrack, LayoutFamily, Severity, SizeIntent, TextFontBinding,
-    resolve_grid_placements, resolve_text_font_binding, validate,
+    FlowDirection, GridArea, GridTrack, LayoutFamily, MainAlign, Severity, SizeIntent,
+    TextFontBinding, resolve_grid_placements, resolve_text_font_binding, validate,
 };
 use nuif_text::{
-    PINNED_FONT_SHA256, PackagedResourceFont, ShapeRequest, ShapedRun, TextDirection, hard_lines,
-    shape_hard_lines,
+    PINNED_FONT_SHA256, PREVIEW_FONT_SHA256, PackagedResourceFont, ShapeRequest, ShapedRun,
+    TextDirection, estimated_wrapped_line_count, hard_lines, preview_font, shape, shape_hard_lines,
+    shape_wrapped_lines,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -218,11 +219,26 @@ fn layout_entity(
     } else {
         resolve_axis(&resolved.width, available.width, intrinsic.width)
     };
-    let height = if is_root && matches!(resolved.height, SizeIntentRef::Auto | SizeIntentRef::Fill)
-    {
+    let height = if is_root
+        && matches!(resolved.height, SizeIntentRef::Auto | SizeIntentRef::Fill)
+        && !entity.authored.text.as_ref().is_some_and(|text| {
+            text.style.wrap == nuif_core::TextWrap::Word
+                && matches!(resolved.height, SizeIntentRef::Auto)
+        }) {
         available.height
     } else {
-        resolve_axis(&resolved.height, available.height, intrinsic.height)
+        resolve_axis(
+            &resolved.height,
+            available.height,
+            wrapped_height(
+                document,
+                entity,
+                context,
+                width,
+                resolved.height,
+                intrinsic.height,
+            ),
+        )
     };
     let rect = Rect {
         x: if is_root {
@@ -263,11 +279,12 @@ fn record_entity_diagnostics(
             TextFontBinding::LinkedFace { face, .. } => (
                 "TEXT_FONT_LINKED",
                 format!(
-                    "font {face} has no bound bytes; layout uses the nuif-text-estimate-0 estimate"
+                    "font {face} has no bound bytes; layout estimates intrinsic widths and measures word breaks with the bundled preview font"
                 ),
                 format!("/entities/{id}/authored/text/font_asset"),
                 Fidelity::Approximated {
-                    reason: "name-only font metrics are estimated".to_owned(),
+                    reason: "name-only font metrics use estimated widths or preview advances"
+                        .to_owned(),
                 },
             ),
             TextFontBinding::Substituted {
@@ -463,7 +480,7 @@ fn intrinsic_size(document: &Document, entity: &Entity, context: &EvaluationCont
         // RFC 0017: letter spacing adds after every glyph (cluster).
         let spacing = text.style.letter_spacing.resolve(text.size);
         let count = |value: usize| f64::from(u32::try_from(value).unwrap_or(u32::MAX));
-        let shaped_width = shape_text(document, text, context, direction).map(|runs| {
+        let shaped_width = shape_text(document, text, context, direction, None).map(|runs| {
             runs.into_iter().fold(0.0_f64, |maximum, run| {
                 let advance = run
                     .glyphs
@@ -529,14 +546,46 @@ fn record_text_style_diagnostics(
             "the face's own line metrics are not read in this profile",
         );
     }
-    if text.style.wrap == nuif_core::TextWrap::Word {
-        push(
-            "TEXT_WRAP_NOT_EVALUATED",
-            "word wrapping is stored but evaluated without soft breaks",
-            "style/wrap",
-            "soft wrapping is outside this profile",
-        );
+}
+
+fn wrapped_height(
+    document: &Document,
+    entity: &Entity,
+    context: &EvaluationContext,
+    width: f64,
+    height: SizeIntentRef,
+    intrinsic: f64,
+) -> f64 {
+    let Some(text) = entity
+        .authored
+        .text
+        .as_ref()
+        .filter(|text| text.style.wrap == nuif_core::TextWrap::Word)
+    else {
+        return intrinsic;
+    };
+    if matches!(
+        height,
+        SizeIntentRef::Fixed(_) | SizeIntentRef::Percentage(_)
+    ) {
+        return intrinsic;
     }
+    let direction = match context.writing_direction {
+        WritingDirection::LeftToRight => TextDirection::LeftToRight,
+        WritingDirection::RightToLeft => TextDirection::RightToLeft,
+    };
+    let count = shape_text(document, text, context, direction, Some(width)).map_or_else(
+        || {
+            estimated_wrapped_line_count(
+                &text.content,
+                width,
+                text.size * 0.6 + text.style.letter_spacing.resolve(text.size),
+            )
+        },
+        |runs| runs.len(),
+    );
+    nuif_core::resolve_line_height(text, text.size * 1.2)
+        * f64::from(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 fn shape_text(
@@ -544,10 +593,16 @@ fn shape_text(
     text: &nuif_core::TextContent,
     context: &EvaluationContext,
     direction: TextDirection,
+    width: Option<f64>,
 ) -> Option<Vec<ShapedRun>> {
     let binding = resolve_text_font_binding(document, text);
-    let sha256 = binding.effective_sha256()?;
-    if !context.font_hashes.contains(sha256) {
+    let linked_preview = width.is_some() && matches!(binding, TextFontBinding::LinkedFace { .. });
+    let sha256 = if linked_preview {
+        PREVIEW_FONT_SHA256
+    } else {
+        binding.effective_sha256()?
+    };
+    if !linked_preview && !context.font_hashes.contains(sha256) {
         return None;
     }
     let request = ShapeRequest {
@@ -557,8 +612,17 @@ fn shape_text(
         direction,
         language: &context.locale,
     };
+    let spacing = text.style.letter_spacing.resolve(text.size);
+    if linked_preview {
+        let font = preview_font().ok()?;
+        return shape_wrapped_lines(&request, width?, spacing, |line| font.shape(line)).ok();
+    }
     if sha256 == PINNED_FONT_SHA256 {
-        return shape_hard_lines(&request).ok();
+        return if let Some(width) = width {
+            shape_wrapped_lines(&request, width, spacing, shape).ok()
+        } else {
+            shape_hard_lines(&request).ok()
+        };
     }
     let asset_id = match binding {
         TextFontBinding::Exact { asset, .. } | TextFontBinding::Substituted { asset, .. } => asset,
@@ -578,7 +642,13 @@ fn shape_text(
         metadata.axes,
         metadata.features,
     )
-    .and_then(|font| font.shape_hard_lines(&request))
+    .and_then(|font| {
+        if let Some(width) = width {
+            shape_wrapped_lines(&request, width, spacing, |line| font.shape(line))
+        } else {
+            font.shape_hard_lines(&request)
+        }
+    })
     .ok()
 }
 
@@ -698,7 +768,14 @@ fn layout_grid(
         let (y_offset, height) = resolve_grid_item_axis(
             &resolved.height,
             area_bounds.height,
-            intrinsic.height,
+            wrapped_height(
+                document,
+                child,
+                context,
+                width,
+                resolved.height,
+                intrinsic.height,
+            ),
             entity.authored.layout.align,
         );
         layout_entity_in_flow(
@@ -805,10 +882,202 @@ fn resolve_grid_item_axis(
     (offset, size)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the profile-0 flow algorithm is kept contiguous for spec comparison"
-)]
+struct FlowItem {
+    id: EntityId,
+    main: f64,
+    cross: f64,
+    fill_main: bool,
+    fill_cross: bool,
+}
+
+#[derive(Default)]
+struct FlowLine {
+    items: Vec<FlowItem>,
+    main: f64,
+    cross: f64,
+}
+
+fn main_distribution(align: MainAlign, free: f64, count: usize) -> (f64, f64) {
+    let count = f64::from(u32::try_from(count).unwrap_or(u32::MAX));
+    match align {
+        MainAlign::Center => (free * 0.5, 0.0),
+        MainAlign::End => (free, 0.0),
+        MainAlign::SpaceBetween if count > 1.0 => (0.0, free / (count - 1.0)),
+        MainAlign::SpaceAround if count > 0.0 => (free / (2.0 * count), free / count),
+        MainAlign::SpaceEvenly => {
+            let gap = free / (count + 1.0);
+            (gap, gap)
+        }
+        MainAlign::Start | MainAlign::SpaceBetween | MainAlign::SpaceAround => (0.0, 0.0),
+    }
+}
+
+fn cross_offset(align: Align, free: f64) -> f64 {
+    match align {
+        Align::Start | Align::Stretch => 0.0,
+        Align::Center => free * 0.5,
+        Align::End => free,
+    }
+}
+
+struct FlowAxes {
+    row: bool,
+    main: f64,
+    cross: f64,
+}
+
+impl FlowAxes {
+    fn new(row: bool, bounds: Rect) -> Self {
+        let (main, cross) = if row {
+            (bounds.width, bounds.height)
+        } else {
+            (bounds.height, bounds.width)
+        };
+        Self { row, main, cross }
+    }
+
+    fn resolve_item(
+        &self,
+        document: &Document,
+        item: &Entity,
+        context: &EvaluationContext,
+        align: Align,
+    ) -> FlowItem {
+        let resolved = resolved_authored(item, context);
+        let intrinsic = intrinsic_size(document, item, context);
+        let (main, cross, intrinsic_main, intrinsic_cross) = if self.row {
+            (
+                resolved.width,
+                resolved.height,
+                intrinsic.width,
+                intrinsic.height,
+            )
+        } else {
+            (
+                resolved.height,
+                resolved.width,
+                intrinsic.height,
+                intrinsic.width,
+            )
+        };
+        let fill_main = matches!(main, SizeIntentRef::Fill);
+        let fill_cross = matches!(cross, SizeIntentRef::Fill)
+            || (align == Align::Stretch && matches!(cross, SizeIntentRef::Auto));
+        let cross_size = if fill_cross {
+            self.cross
+        } else {
+            resolve_axis(&cross, self.cross, intrinsic_cross)
+        };
+        let intrinsic_main = if self.row {
+            intrinsic_main
+        } else {
+            wrapped_height(document, item, context, cross_size, main, intrinsic_main)
+        };
+        FlowItem {
+            id: item.id,
+            main: if fill_main {
+                0.0
+            } else {
+                resolve_axis(&main, self.main, intrinsic_main)
+            },
+            cross: if fill_cross {
+                intrinsic_cross
+            } else {
+                resolve_axis(&cross, self.cross, intrinsic_cross)
+            },
+            fill_main,
+            fill_cross,
+        }
+    }
+
+    fn item_rect(
+        &self,
+        bounds: Rect,
+        main_offset: f64,
+        cross_offset: f64,
+        main: f64,
+        cross: f64,
+    ) -> Rect {
+        if self.row {
+            Rect {
+                x: bounds.x + main_offset,
+                y: bounds.y + cross_offset,
+                width: main,
+                height: cross,
+            }
+        } else {
+            Rect {
+                x: bounds.x + cross_offset,
+                y: bounds.y + main_offset,
+                width: cross,
+                height: main,
+            }
+        }
+    }
+}
+
+fn flow_lines(
+    items: impl Iterator<Item = FlowItem>,
+    main: f64,
+    gap: f64,
+    wrap: bool,
+) -> Vec<FlowLine> {
+    let mut lines = Vec::new();
+    let mut line = FlowLine::default();
+    for item in items {
+        let gaps = f64::from(u32::try_from(line.items.len()).unwrap_or(u32::MAX));
+        if wrap && !line.items.is_empty() && line.main + item.main + gap * gaps > main {
+            lines.push(std::mem::take(&mut line));
+        }
+        line.main += item.main;
+        line.cross = line.cross.max(item.cross);
+        line.items.push(item);
+    }
+    if !line.items.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn measure_flow_text_heights(
+    document: &Document,
+    lines: &mut [FlowLine],
+    context: &EvaluationContext,
+    available: f64,
+    gap: f64,
+) {
+    for line in lines {
+        let fills = u32::try_from(line.items.iter().filter(|item| item.fill_main).count())
+            .unwrap_or(u32::MAX);
+        let gaps = f64::from(u32::try_from(line.items.len().saturating_sub(1)).unwrap_or(u32::MAX));
+        let fill_width = (available - line.main - gap * gaps).max(0.0) / f64::from(fills.max(1));
+        line.cross = 0.0;
+        for item in &mut line.items {
+            let entity = &document.entities[&item.id];
+            if entity
+                .authored
+                .text
+                .as_ref()
+                .is_some_and(|text| text.style.wrap == nuif_core::TextWrap::Word)
+            {
+                let width = if item.fill_main {
+                    fill_width
+                } else {
+                    item.main
+                };
+                let height = resolved_authored(entity, context).height;
+                let intrinsic =
+                    wrapped_height(document, entity, context, width, height, item.cross);
+                item.cross = match height {
+                    SizeIntentRef::FitContent(limit) => intrinsic.min(limit),
+                    _ => intrinsic,
+                };
+            }
+            line.cross = line.cross.max(item.cross);
+        }
+    }
+}
+
 fn layout_flow(
     document: &Document,
     entity: &Entity,
@@ -817,115 +1086,63 @@ fn layout_flow(
     snapshot: &mut LayoutSnapshot,
     resolved: ResolvedAuthored,
 ) {
-    let is_row = resolved.direction == FlowDirection::Row;
-    let available_main = if is_row { bounds.width } else { bounds.height };
-    let gap_count = f64::from(
-        u32::try_from(visible_children(document, entity).count().saturating_sub(1))
-            .unwrap_or(u32::MAX),
-    );
-    let gap_total = resolved.gap.max(0.0) * gap_count;
-    let mut fixed_main = 0.0;
-    let mut fill_count = 0_u32;
-    for child in visible_children(document, entity) {
-        let Some(item) = document.entities.get(child) else {
-            continue;
-        };
-        let child_resolved = resolved_authored(item, context);
-        let intent = if is_row {
-            child_resolved.width
+    let axes = FlowAxes::new(resolved.direction == FlowDirection::Row, bounds);
+    let layout = &entity.authored.layout;
+    let items = visible_children(document, entity)
+        .filter_map(|child| document.entities.get(child))
+        .map(|item| axes.resolve_item(document, item, context, layout.align));
+    let gap = resolved.gap.max(0.0);
+    let mut lines = flow_lines(items, axes.main, gap, layout.stack.wrap.is_some());
+    if axes.row {
+        measure_flow_text_heights(document, &mut lines, context, axes.main, gap);
+    }
+    let mut cross_gap = layout.stack.wrap.map_or(0.0, |wrap| wrap.cross_gap);
+    let mut cross_cursor = 0.0;
+    if let Some(wrap) = layout.stack.wrap {
+        let gaps = f64::from(u32::try_from(lines.len().saturating_sub(1)).unwrap_or(u32::MAX));
+        let free = axes.cross - lines.iter().map(|line| line.cross).sum::<f64>() - gaps * cross_gap;
+        if wrap.distribute_lines && gaps > 0.0 {
+            cross_gap += free.max(0.0) / gaps;
         } else {
-            child_resolved.height
-        };
-        if matches!(intent, SizeIntentRef::Fill) {
-            fill_count += 1;
-        } else {
-            let intrinsic = intrinsic_size(document, item, context);
-            fixed_main += resolve_axis(
-                &intent,
-                available_main,
-                if is_row {
-                    intrinsic.width
-                } else {
-                    intrinsic.height
-                },
-            );
+            cross_cursor = cross_offset(layout.align, free);
         }
     }
-    let fill_main = if fill_count == 0 {
-        0.0
-    } else {
-        ((available_main - fixed_main - gap_total).max(0.0)) / f64::from(fill_count)
-    };
-    let mut cursor = 0.0;
-    for child in visible_children(document, entity) {
-        let Some(item) = document.entities.get(child) else {
-            continue;
-        };
-        let child_resolved = resolved_authored(item, context);
-        let intrinsic = intrinsic_size(document, item, context);
-        let main_intent = if is_row {
-            child_resolved.width
+    for line in lines {
+        let available_cross = if layout.stack.wrap.is_some() {
+            line.cross
         } else {
-            child_resolved.height
+            axes.cross
         };
-        let main = if matches!(main_intent, SizeIntentRef::Fill) {
-            fill_main
+        let fills = u32::try_from(line.items.iter().filter(|item| item.fill_main).count())
+            .unwrap_or(u32::MAX);
+        let align = layout.stack.main_align;
+        let distributed = matches!(
+            align,
+            MainAlign::SpaceBetween | MainAlign::SpaceAround | MainAlign::SpaceEvenly
+        );
+        let paint_gap = if distributed && fills == 0 { 0.0 } else { gap };
+        let gaps = f64::from(u32::try_from(line.items.len().saturating_sub(1)).unwrap_or(u32::MAX));
+        let free = (axes.main - line.main - paint_gap * gaps).max(0.0);
+        let (mut cursor, extra_gap, fill_main) = if fills == 0 {
+            let (start, extra_gap) = main_distribution(align, free, line.items.len());
+            (start, extra_gap, 0.0)
         } else {
-            resolve_axis(
-                &main_intent,
-                available_main,
-                if is_row {
-                    intrinsic.width
-                } else {
-                    intrinsic.height
-                },
-            )
+            (0.0, 0.0, free / f64::from(fills))
         };
-        let cross_intent = if is_row {
-            child_resolved.height
-        } else {
-            child_resolved.width
-        };
-        let available_cross = if is_row { bounds.height } else { bounds.width };
-        let cross = if matches!(cross_intent, SizeIntentRef::Fill)
-            || (matches!(entity.authored.layout.align, Align::Stretch)
-                && matches!(cross_intent, SizeIntentRef::Auto))
-        {
-            available_cross
-        } else {
-            resolve_axis(
-                &cross_intent,
-                available_cross,
-                if is_row {
-                    intrinsic.height
-                } else {
-                    intrinsic.width
-                },
-            )
-        };
-        let cross_offset = match entity.authored.layout.align {
-            Align::Start | Align::Stretch => 0.0,
-            Align::Center => (available_cross - cross) / 2.0,
-            Align::End => available_cross - cross,
+        for item in line.items {
+            let main = if item.fill_main { fill_main } else { item.main };
+            let cross = if item.fill_cross {
+                available_cross
+            } else {
+                item.cross
+            };
+            let cross_position =
+                cross_cursor + cross_offset(layout.align, (available_cross - cross).max(0.0));
+            let child = axes.item_rect(bounds, cursor, cross_position, main, cross);
+            layout_entity_in_flow(document, item.id, child, context, snapshot);
+            cursor += main + paint_gap + extra_gap;
         }
-        .max(0.0);
-        let child_available = if is_row {
-            Rect {
-                x: bounds.x + cursor,
-                y: bounds.y + cross_offset,
-                width: main,
-                height: cross,
-            }
-        } else {
-            Rect {
-                x: bounds.x + cross_offset,
-                y: bounds.y + cursor,
-                width: cross,
-                height: main,
-            }
-        };
-        layout_entity_in_flow(document, *child, child_available, context, snapshot);
-        cursor += main + resolved.gap.max(0.0);
+        cross_cursor += available_cross + cross_gap;
     }
 }
 

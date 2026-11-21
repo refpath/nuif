@@ -14,10 +14,10 @@ use nuif_core::{
     Align, Asset, AssetId, AssetKind, AssetPortability, BindingField, Color, ColorSpace,
     ComponentDefinition, ComponentParameter, ComponentVariant, CornerRadii, Document, Edges,
     Entity, EntityId, EntityKind, Fidelity, FlowDirection, FontAsset, FontFaceName, InstanceState,
-    LayoutFamily, LayoutStyle, LeadingModel, LineHeightRule, LineHeightSnap, OpaqueEncoding,
-    OpaquePayload, Override, OverrideValue, ParameterKind, ParameterValue, Point, Severity,
-    ShapeKind, SizeIntent, Stroke, StrokeAlign, TextAlign, TextContent, TextLength, TextOverflow,
-    TextStyle, TextVerticalAlign, TextWrap, UnknownKind, validate,
+    LayoutFamily, LayoutStyle, LeadingModel, LineHeightRule, LineHeightSnap, MainAlign,
+    OpaqueEncoding, OpaquePayload, Override, OverrideValue, ParameterKind, ParameterValue, Point,
+    Severity, ShapeKind, SizeIntent, StackWrap, Stroke, StrokeAlign, TextAlign, TextContent,
+    TextLength, TextOverflow, TextStyle, TextVerticalAlign, TextWrap, UnknownKind, validate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -168,6 +168,7 @@ struct Walked<'a> {
     parent: Option<String>,
     /// Whether the parent lays this layer out (stack auto layout).
     in_flow: bool,
+    alternate_root: bool,
 }
 
 fn walk<'a>(
@@ -192,6 +193,7 @@ fn walk<'a>(
         id,
         parent: parent_id,
         in_flow,
+        alternate_root: false,
     });
     let mapped_component = host_id(node).is_ok_and(|id| components.contains(&id));
     if node_type(node) == "COMPONENT_SET" && mapped_component {
@@ -207,6 +209,22 @@ fn walk<'a>(
             for item in &mut out[start..] {
                 if item.parent.as_deref() == Some(variant_id.as_str()) {
                     item.parent = Some(set_id.clone());
+                }
+            }
+            for variant in children(node)
+                .iter()
+                .skip(1)
+                .filter(|variant| structural_variant(default, variant))
+            {
+                out.push(Walked {
+                    node: variant,
+                    id: host_id(variant)?,
+                    parent: Some(set_id.clone()),
+                    in_flow: false,
+                    alternate_root: true,
+                });
+                for child in children(variant) {
+                    walk(child, Some(variant), components, out)?;
                 }
             }
         }
@@ -225,7 +243,7 @@ fn walk<'a>(
 /// Property definitions of a standalone component (RFC 0018), when every one
 /// is a boolean or text property.
 fn component_definition(node: &Value) -> Option<ComponentDefinition> {
-    component_definition_with(node, &|_| Some(EntityId::new(1)))
+    component_definition_with(node, &|host| Some(derived_id("component", host)))
 }
 
 /// Host id of a component reference in a property value.
@@ -257,6 +275,16 @@ fn component_definition_with(
                 },
                 (Some("instanceSwap"), Some(default)) => ParameterKind::Component {
                     default: resolve(&component_reference(default)?)?,
+                },
+                (Some("slot"), None) => ParameterKind::Slot {
+                    preferred: match definition.get("preferred") {
+                        None => Vec::new(),
+                        Some(preferred) => preferred
+                            .as_array()?
+                            .iter()
+                            .map(|target| resolve(&component_reference(target)?))
+                            .collect::<Option<_>>()?,
+                    },
                 },
                 _ => return None,
             };
@@ -353,22 +381,12 @@ fn mappable_components(
                     {
                         return true;
                     }
-                    let definitions = if node_type(node) == "COMPONENT_SET" {
-                        children(node).first()
+                    let node = if node_type(node) == "COMPONENT_SET" {
+                        children(node).first().unwrap_or(node)
                     } else {
-                        Some(*node)
-                    }
-                    .and_then(|node| node.get("componentPropertyDefinitions"))
-                    .and_then(Value::as_object);
-                    definitions.is_some_and(|definitions| {
-                        definitions.values().any(|definition| {
-                            definition.get("type").and_then(Value::as_str) == Some("instanceSwap")
-                                && !definition
-                                    .get("default")
-                                    .and_then(component_reference)
-                                    .is_some_and(|default| resolvable(default.as_str()))
-                        })
-                    })
+                        node
+                    };
+                    component_definition_with(node, &component_of).is_none()
                 })
             })
             .cloned()
@@ -736,6 +754,42 @@ struct SetShape<'a> {
     variants: Vec<(BTreeMap<String, String>, &'a Value)>,
 }
 
+fn structural_variant(default: &Value, variant: &Value) -> bool {
+    node_type(default) != node_type(variant)
+        || default.get("slot") != variant.get("slot")
+        || (node_type(default) != "INSTANCE"
+            && (children(default).len() != children(variant).len()
+                || children(default)
+                    .iter()
+                    .zip(children(variant))
+                    .any(|(left, right)| {
+                        (node_type(left) != "INSTANCE" && left.get("name") != right.get("name"))
+                            || structural_variant(left, right)
+                    })))
+}
+
+fn complete_variant_tree(root: &Value) -> bool {
+    let mut pending = vec![root];
+    let mut ids = BTreeSet::new();
+    while let Some(node) = pending.pop() {
+        if !host_id(node).is_ok_and(|id| ids.insert(id)) {
+            return false;
+        }
+        if matches!(node_type(node), "COMPONENT" | "FRAME" | "SECTION") {
+            let children = children(node);
+            if node
+                .get("childCount")
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count != children.len() as u64)
+            {
+                return false;
+            }
+            pending.extend(children);
+        }
+    }
+    true
+}
+
 fn set_shape<'a>(
     node: &'a Value,
     token_of: &dyn Fn(&str) -> Option<EntityId>,
@@ -794,6 +848,14 @@ fn set_shape<'a>(
         if values.len() != order.len() || !seen.insert(values.clone()) {
             return Err("variants repeat or omit a variant property".to_owned());
         }
+        if structural_variant(default, variant) {
+            if !complete_variant_tree(default) || !complete_variant_tree(variant) {
+                return Err(
+                    "structural variant snapshots must include each layer exactly once".to_owned(),
+                );
+            }
+            continue;
+        }
         variant_overrides(
             default,
             variant,
@@ -827,8 +889,52 @@ fn binding_field(field: &str) -> Option<BindingField> {
         "characters" => Some(BindingField::TextContent),
         "visible" => Some(BindingField::Visible),
         "mainComponent" => Some(BindingField::Component),
+        "slot" => Some(BindingField::Slot),
         _ => None,
     }
+}
+
+const MAIN_ALIGNMENTS: [(&str, MainAlign); 6] = [
+    ("min", MainAlign::Start),
+    ("center", MainAlign::Center),
+    ("max", MainAlign::End),
+    ("spaceBetween", MainAlign::SpaceBetween),
+    ("spaceAround", MainAlign::SpaceAround),
+    ("spaceEvenly", MainAlign::SpaceEvenly),
+];
+
+fn figcraft_main_align(node: &Value) -> Option<MainAlign> {
+    let key = node
+        .pointer("/layout/mainAlign")
+        .and_then(Value::as_str)
+        .unwrap_or("min");
+    MAIN_ALIGNMENTS
+        .iter()
+        .find_map(|(name, align)| (*name == key).then_some(*align))
+}
+
+fn figcraft_wrap(node: &Value) -> Result<Option<StackWrap>, &'static str> {
+    match node.pointer("/layout/wrap") {
+        None | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => {}
+        _ => return Err("wrap must be a boolean"),
+    }
+    let gap = node
+        .pointer("/layout/crossGap")
+        .map_or_else(|| Some(number(node, "/layout/gap")), Value::as_f64);
+    let cross_gap = gap
+        .filter(|gap| gap.is_finite() && *gap >= 0.0)
+        .ok_or("wrapped line gap must be a finite non-negative number")?;
+    let distribute_lines = match node.pointer("/layout/contentAlign") {
+        None => false,
+        Some(value) if value.as_str() == Some("auto") => false,
+        Some(value) if value.as_str() == Some("spaceBetween") => true,
+        _ => return Err("unknown wrapped line alignment"),
+    };
+    Ok(Some(StackWrap {
+        cross_gap,
+        distribute_lines,
+    }))
 }
 
 /// Auto layout of a frame or component layer.
@@ -847,6 +953,8 @@ fn layout_of(node: &Value) -> LayoutStyle {
     }
     if layout.family == LayoutFamily::Stack {
         layout.gap = number(node, "/layout/gap");
+        layout.stack.main_align = figcraft_main_align(node).unwrap_or_default();
+        layout.stack.wrap = figcraft_wrap(node).unwrap_or_default();
         layout.padding = Edges {
             top: number(node, "/layout/padding/0"),
             right: number(node, "/layout/padding/1"),
@@ -908,6 +1016,7 @@ fn group_overrides(
                 node.get("opacity").and_then(Value::as_f64).unwrap_or(1.0),
             )),
             "corners" => push(OverrideValue::CornerRadius(corner_radius(node)?)),
+            "slot" if node.get("slot").and_then(Value::as_str).is_some() => {}
             "strokes" => push(OverrideValue::Stroke(stroke(node)?)),
             "padding" | "gap" | "alignment" => {
                 if !layout_done {
@@ -951,7 +1060,7 @@ fn match_instance_children(
     ids: &BTreeMap<String, EntityId>,
     token_of: &dyn Fn(&str) -> Option<EntityId>,
     component_of: &dyn Fn(&str) -> Option<EntityId>,
-    out: &mut Vec<Override>,
+    state: &mut InstanceState,
     faces: &mut Vec<FontFaceName>,
 ) -> Result<(), String> {
     if instance.len() != main.len() || main.len() != definition_layers.len() {
@@ -988,8 +1097,8 @@ fn match_instance_children(
         if node_type(child) == "INSTANCE" {
             // Its own placement and visibility groups, then its component
             // and property values; its children follow its component.
-            group_overrides(child, &[definition], out, faces)?;
-            out.extend(nested_instance_overrides(
+            group_overrides(child, &[definition], &mut state.overrides, faces)?;
+            state.overrides.extend(nested_instance_overrides(
                 source,
                 child,
                 &[definition],
@@ -998,8 +1107,13 @@ fn match_instance_children(
             )?);
             continue;
         }
-        group_overrides(child, &[definition], out, faces)?;
-        out.extend(binding_overrides(source, child, &[definition], token_of)?);
+        group_overrides(child, &[definition], &mut state.overrides, faces)?;
+        state
+            .overrides
+            .extend(binding_overrides(source, child, &[definition], token_of)?);
+        if child_slot_contents(child, source, document, component_of, state)? {
+            continue;
+        }
         match_instance_children(
             children(child),
             children(source),
@@ -1008,11 +1122,114 @@ fn match_instance_children(
             ids,
             token_of,
             component_of,
-            out,
+            state,
             faces,
         )?;
     }
     Ok(())
+}
+
+fn slot_item_uses_defaults(
+    item: &Value,
+    component: &Entity,
+    resolve: &dyn Fn(&str) -> Option<EntityId>,
+) -> bool {
+    let Some(definition) = &component.authored.component else {
+        return false;
+    };
+    let main_name = item.get("mainComponentName").and_then(Value::as_str);
+    let enums: BTreeMap<_, _> = definition
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            if let ParameterKind::Enum { default, .. } = &parameter.kind {
+                Some((parameter.name.clone(), default.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let default_main = if enums.is_empty() {
+        main_name == component.name.as_deref()
+    } else {
+        main_name
+            .and_then(variant_values)
+            .is_some_and(|values| values.into_iter().collect::<BTreeMap<_, _>>() == enums)
+    };
+    default_main
+        && item.get("componentProperties").is_none_or(|properties| {
+            properties.as_object().is_some_and(|properties| {
+                properties.iter().all(|(name, value)| {
+                    definition
+                        .parameters
+                        .iter()
+                        .find(|parameter| &parameter.name == name)
+                        .is_some_and(|parameter| match parameter.kind.default_value() {
+                            ParameterValue::Boolean(default) => value.as_bool() == Some(default),
+                            ParameterValue::Text(default) | ParameterValue::Enum(default) => {
+                                value.as_str() == Some(&default)
+                            }
+                            ParameterValue::Component(default) => {
+                                component_reference(value).and_then(|target| resolve(&target))
+                                    == Some(default)
+                            }
+                            ParameterValue::Slot(_) => false,
+                        })
+                })
+            })
+        })
+}
+
+fn child_slot_contents(
+    child: &Value,
+    source: &Value,
+    document: &Document,
+    resolve: &dyn Fn(&str) -> Option<EntityId>,
+    state: &mut InstanceState,
+) -> Result<bool, String> {
+    let overridden = child
+        .get("overrides")
+        .and_then(Value::as_array)
+        .is_some_and(|groups| groups.iter().any(|group| group == "slot"));
+    if !overridden {
+        return Ok(false);
+    }
+    let name = child
+        .get("slot")
+        .and_then(Value::as_str)
+        .filter(|name| source.get("slot").and_then(Value::as_str) == Some(name))
+        .ok_or("a slot override has no matching definition frame")?;
+    let items = children(child);
+    if items.is_empty() || items.len() > nuif_core::MAX_SLOT_COMPONENTS {
+        return Err("slot replacements require a complete, non-empty list".to_owned());
+    }
+    let mut components = Vec::new();
+    for item in items {
+        let component = main_component(item)
+            .and_then(|host| resolve(&host))
+            .and_then(|id| document.entities.get(&id))
+            .ok_or("a slot item has no mapped component")?;
+        if node_type(item) != "INSTANCE"
+            || item.get("overrides").is_some()
+            || !slot_item_uses_defaults(item, component, resolve)
+            || sizing(item, "horizontal", "width") != Some(component.authored.width.clone())
+            || sizing(item, "vertical", "height") != Some(component.authored.height.clone())
+            || (!matches!(layout_mode(source), "horizontal" | "vertical")
+                && (number(item, "/x") != 0.0 || number(item, "/y") != 0.0))
+            || components.contains(&component.id)
+        {
+            return Err("slot items must be distinct, unmodified default instances".to_owned());
+        }
+        components.push(component.id);
+    }
+    if state
+        .parameters
+        .insert(name.to_owned(), ParameterValue::Slot(components))
+        .is_some()
+    {
+        return Err("a slot name is repeated in the instance".to_owned());
+    }
+    Ok(true)
 }
 
 /// Instance state of an `INSTANCE` layer of a mapped component.
@@ -1096,7 +1313,7 @@ fn instance_state(
         ids,
         token_of,
         resolve,
-        &mut state.overrides,
+        &mut state,
         faces,
     )?;
     drop_bound_literals(&mut state.overrides);
@@ -1224,27 +1441,43 @@ fn unsupported_properties(node: &Value) -> Vec<(&'static str, String)> {
                 "grid auto layout is not mapped by this profile".to_owned(),
             ));
         }
-        if node.pointer("/layout/wrap").and_then(Value::as_bool) == Some(true) {
-            found.push((
-                "layout",
-                "wrapping auto layout is outside profile 0".to_owned(),
-            ));
-        }
-        if node
-            .pointer("/layout/mainAlign")
-            .and_then(Value::as_str)
-            .is_some_and(|align| align != "min")
-        {
-            found.push((
-                "layout",
-                "main-axis distribution is outside profile 0".to_owned(),
-            ));
-        }
-        if node.pointer("/layout/crossAlign").and_then(Value::as_str) == Some("baseline") {
-            found.push((
-                "layout",
-                "baseline alignment is outside profile 0".to_owned(),
-            ));
+        if matches!(mode, "horizontal" | "vertical") {
+            if let Err(reason) = figcraft_wrap(node) {
+                found.push(("layout", reason.to_owned()));
+            }
+            let unsupported = [
+                (
+                    figcraft_main_align(node).is_none(),
+                    "unknown main-axis alignment",
+                ),
+                (
+                    node.pointer("/layout/crossAlign")
+                        .and_then(Value::as_str)
+                        .is_some_and(|align| !matches!(align, "min" | "center" | "max")),
+                    "unsupported cross-axis alignment",
+                ),
+                (
+                    node.pointer("/layout/reverseZ").and_then(Value::as_bool) == Some(true),
+                    "reverse canvas stacking",
+                ),
+                (
+                    node.get("strokes")
+                        .and_then(Value::as_array)
+                        .is_some_and(|strokes| !strokes.is_empty())
+                        && node.get("strokeAlign").and_then(Value::as_str) == Some("inside")
+                        && node
+                            .pointer("/layout/strokesIncluded")
+                            .and_then(Value::as_bool)
+                            == Some(true),
+                    "inside stroke included in auto layout",
+                ),
+            ];
+            found.extend(
+                unsupported
+                    .into_iter()
+                    .filter(|(present, _)| *present)
+                    .map(|(_, reason)| ("layout", reason.to_owned())),
+            );
         }
     }
     found
@@ -1378,7 +1611,7 @@ fn styled_keys(kind: &str) -> &'static [&'static str] {
             "letterSpacing",
         ],
         "fill" => &["fills"],
-        "stroke" => &["strokes"],
+        "stroke" => &["strokes", "strokeSides"],
         _ => &[],
     }
 }
@@ -1727,7 +1960,6 @@ fn stroke(node: &Value) -> Result<Option<Stroke>, String> {
         return Ok(None);
     };
     for key in [
-        "strokeSides",
         "strokeTopWeight",
         "strokeRightWeight",
         "strokeBottomWeight",
@@ -1767,10 +1999,35 @@ fn stroke(node: &Value) -> Result<Option<Stroke>, String> {
         Some("outside") => StrokeAlign::Outside,
         _ => return Err("stroke alignment is missing or unknown".to_owned()),
     };
+    let sides = match node.get("strokeSides") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(values)) => match values.as_slice() {
+            [top, right, bottom, left] => {
+                let number = |value: &Value| {
+                    value
+                        .as_f64()
+                        .filter(|width| *width >= 0.0)
+                        .ok_or("per-side stroke widths must be non-negative numbers")
+                };
+                Some(Edges {
+                    top: number(top)?,
+                    right: number(right)?,
+                    bottom: number(bottom)?,
+                    left: number(left)?,
+                })
+            }
+            _ => return Err("per-side stroke widths must have four values".to_owned()),
+        },
+        _ => return Err("per-side stroke widths must be an array".to_owned()),
+    };
+    if sides.is_some() && node_type(node) == "ELLIPSE" {
+        return Err("per-side stroke widths require a box".to_owned());
+    }
     Ok(Some(Stroke {
         color,
         width,
         align,
+        sides,
     }))
 }
 
@@ -2054,7 +2311,7 @@ fn import_attempt(
             })
             .filter(|main| ids.contains_key(main));
         let mapped = match kind {
-            "COMPONENT" => components.contains(&item.id),
+            "COMPONENT" => item.alternate_root || components.contains(&item.id),
             "INSTANCE" => main.is_some() && !opaque.contains(&item.id),
             _ => supported_type(kind) || text.is_some(),
         };
@@ -2062,6 +2319,7 @@ fn import_attempt(
             let entity_kind = match kind {
                 // A section is a freeform canvas container.
                 "FRAME" | "SECTION" => EntityKind::Container,
+                "COMPONENT" if item.alternate_root => EntityKind::Container,
                 "COMPONENT" => EntityKind::Component,
                 "INSTANCE" => EntityKind::Instance {
                     component: main.as_ref().map_or(id, |main| ids[main]),
@@ -2071,7 +2329,7 @@ fn import_attempt(
                 _ => EntityKind::Shape(ShapeKind::Ellipse),
             };
             let mut entity = Entity::new(id, entity_kind);
-            if kind == "COMPONENT" {
+            if kind == "COMPONENT" && !item.alternate_root {
                 entity.authored.component = component_definition_with(node, &resolve_component);
             }
             entity
@@ -2144,6 +2402,14 @@ fn import_attempt(
                 document.entities.insert(id, entity);
                 continue;
             }
+            if kind == "FRAME"
+                && let Some(slot) = node.get("slot").and_then(Value::as_str)
+            {
+                entity
+                    .authored
+                    .bindings
+                    .insert(BindingField::Slot, slot.to_owned());
+            }
             if matches!(kind, "FRAME" | "COMPONENT" | "SECTION") {
                 entity.authored.layout = layout_of(node);
             }
@@ -2157,12 +2423,14 @@ fn import_attempt(
                     }),
                 }
             }
-            let visual = &mut entity.authored.visual;
-            visual.visible = node.get("visible").and_then(Value::as_bool) != Some(false);
+            let mut visual = nuif_core::VisualProperties {
+                visible: node.get("visible").and_then(Value::as_bool) != Some(false),
+                clip_content: node.get("clip").and_then(Value::as_bool) == Some(true),
+                ..nuif_core::VisualProperties::default()
+            };
             if let Some(opacity) = node.get("opacity").and_then(Value::as_f64) {
                 visual.opacity = opacity;
             }
-            visual.clip_content = node.get("clip").and_then(Value::as_bool) == Some(true);
             match corner_radius(node) {
                 Ok(radii) if radii.is_zero() || kind != "ELLIPSE" => visual.corner_radius = radii,
                 Ok(_) => fidelity.push(FidelityEntry {
@@ -2214,8 +2482,9 @@ fn import_attempt(
                     turns,
                 );
                 entity.authored.position = Point { x, y };
-                entity.authored.visual.rotation = nuif_rotation(rotation);
+                visual.rotation = nuif_rotation(rotation);
             }
+            entity.authored.visual = visual.into();
             for (property, reason) in unsupported_properties(node) {
                 if property == "rotation" && turned.is_some() {
                     continue;
@@ -2293,6 +2562,10 @@ fn import_attempt(
                             matches!(parameter.kind, ParameterKind::Component { .. })
                                 && matches!(entity.kind, EntityKind::Instance { .. })
                         }
+                        BindingField::Slot => {
+                            matches!(parameter.kind, ParameterKind::Slot { .. })
+                                && entity.authored.bindings.get(&BindingField::Slot) == Some(name)
+                        }
                     })
                 });
                 if let Some(bound) = bound {
@@ -2321,6 +2594,14 @@ fn import_attempt(
         let mut variants = Vec::new();
         let mut variant_style_records = Vec::new();
         for (values, variant) in &shape.variants {
+            if structural_variant(shape.default, variant) {
+                variants.push(ComponentVariant {
+                    values: values.clone(),
+                    overrides: Vec::new(),
+                    alternate_tree: Some(id_of(variant).ok_or(AdapterError::PlanMismatch)?),
+                });
+                continue;
+            }
             let mut overrides = Vec::new();
             variant_overrides(
                 shape.default,
@@ -2346,6 +2627,7 @@ fn import_attempt(
             variants.push(ComponentVariant {
                 values: values.clone(),
                 overrides,
+                alternate_tree: None,
             });
         }
         for face in faces {
@@ -2364,6 +2646,9 @@ fn import_attempt(
             .chain(shared.parameters)
             .collect();
         if let Some(entity) = document.entities.get_mut(&id) {
+            entity
+                .children
+                .extend(variants.iter().filter_map(|variant| variant.alternate_tree));
             entity.authored.component = Some(ComponentDefinition {
                 parameters,
                 variants,
@@ -2422,6 +2707,7 @@ fn import_attempt(
             .and_then(|main| all_nodes.get(main.as_str()).copied());
         let definition_root = main_id
             .as_ref()
+            .filter(|main| !ids.contains_key(main.as_str()))
             .and_then(|main| variant_owner.get(main))
             .and_then(|set| all_nodes.get(set.as_str()))
             .and_then(|set| children(set).first())
@@ -2924,7 +3210,9 @@ fn bound_by_key(key: &str, text: bool) -> &'static [nuif_core::BoundProperty] {
     match key {
         "fills" if text => &[Bound::TextColor],
         "fills" => &[Bound::Fill],
-        "strokes" | "strokeWeight" | "strokeAlign" => &[Bound::StrokeColor, Bound::StrokeWidth],
+        "strokes" | "strokeWeight" | "strokeAlign" | "strokeSides" => {
+            &[Bound::StrokeColor, Bound::StrokeWidth]
+        }
         "cornerRadius" => &[Bound::CornerRadius],
         "opacity" => &[Bound::Opacity],
         "visible" => &[Bound::Visible],
@@ -3119,6 +3407,7 @@ fn instance_properties(
             continue;
         }
         let value = match after {
+            ParameterValue::Slot(_) => continue,
             ParameterValue::Boolean(value) => json!(value),
             ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
             ParameterValue::Component(target) => {
@@ -3132,6 +3421,60 @@ fn instance_properties(
         properties.insert(name.clone(), value);
     }
     Ok(properties)
+}
+
+fn slot_steps(
+    instance: &Value,
+    wanted: &InstanceState,
+    present: &InstanceState,
+    references: &BTreeMap<EntityId, Value>,
+    variant_changed: bool,
+) -> Result<Vec<CommandStep>, AdapterError> {
+    let mut steps = Vec::new();
+    let names: BTreeSet<_> = wanted
+        .parameters
+        .iter()
+        .chain(&present.parameters)
+        .filter(|(_, value)| matches!(value, ParameterValue::Slot(_)))
+        .map(|(name, _)| name)
+        .collect();
+    for name in names {
+        let before = present.parameters.get(name);
+        let after = wanted.parameters.get(name);
+        if before == after && !variant_changed {
+            continue;
+        }
+        if let Some(ParameterValue::Slot(components)) = after {
+            for (index, component) in components.iter().enumerate() {
+                let target = references.get(component).ok_or_else(|| {
+                    AdapterError::UnsupportedDocument(format!(
+                        "slot {name} selects a component absent from FigCraft"
+                    ))
+                })?;
+                steps.push(CommandStep {
+                    command: "instance.slotInsert".to_owned(),
+                    params: json!({"id": instance, "slot": name, "component": target, "index": index, "replace": index == 0}),
+                    name: None,
+                });
+            }
+        } else {
+            steps.push(CommandStep {
+                command: "instance.resetSlot".to_owned(),
+                params: json!({"id": instance, "slot": name}),
+                name: None,
+            });
+        }
+    }
+    Ok(steps)
+}
+
+fn switches_variant(before: &InstanceState, after: &InstanceState) -> bool {
+    before
+        .parameters
+        .iter()
+        .chain(&after.parameters)
+        .filter(|(_, value)| matches!(value, ParameterValue::Enum(_)))
+        .any(|(name, _)| before.parameters.get(name) != after.parameters.get(name))
 }
 
 /// Host value of a parameter default.
@@ -3150,9 +3493,9 @@ fn default_json(
                 )
             })?,
         ),
-        ParameterKind::Enum { .. } => {
+        ParameterKind::Enum { .. } | ParameterKind::Slot { .. } => {
             return Err(AdapterError::UnsupportedDocument(
-                "variant properties are read-only".to_owned(),
+                "variant and slot declarations are read-only".to_owned(),
             ));
         }
     })
@@ -3160,6 +3503,37 @@ fn default_json(
 
 /// `component.addProperty`, `deleteProperty` and `editProperty` steps that
 /// turn one definition into another; variants are read-only.
+fn protect_structural_definitions(
+    current: &Document,
+    desired: &Document,
+) -> Result<BTreeSet<EntityId>, AdapterError> {
+    let mut protected = BTreeSet::new();
+    for entity in current.entities.values().filter(|entity| {
+        entity
+            .authored
+            .component
+            .as_ref()
+            .is_some_and(|definition| definition.alternate_trees().next().is_some())
+    }) {
+        let mut pending = vec![entity.id];
+        while let Some(id) = pending.pop() {
+            if !protected.insert(id) {
+                continue;
+            }
+            let existing = &current.entities[&id];
+            if desired.entities.get(&id) != Some(existing)
+                || current.parent_of(id) != desired.parent_of(id)
+            {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "/entities/{id}: definition edits on a structurally varied set are outside {NODES_PROFILE_NAME}"
+                )));
+            }
+            pending.extend(existing.children.iter().copied());
+        }
+    }
+    Ok(protected)
+}
+
 fn definition_steps(
     before: &ComponentDefinition,
     after: &ComponentDefinition,
@@ -3174,18 +3548,28 @@ fn definition_steps(
         definition
             .parameters
             .iter()
-            .filter(|parameter| matches!(parameter.kind, ParameterKind::Enum { .. }))
+            .filter(|parameter| {
+                matches!(
+                    parameter.kind,
+                    ParameterKind::Enum { .. } | ParameterKind::Slot { .. }
+                )
+            })
             .cloned()
             .collect()
     };
     if enums(before) != enums(after) || before.variants != after.variants {
-        return Err(unsupported("variants and variant properties are read-only"));
+        return Err(unsupported("variant and slot declarations are read-only"));
     }
     let others = |definition: &ComponentDefinition| -> Vec<ComponentParameter> {
         definition
             .parameters
             .iter()
-            .filter(|parameter| !matches!(parameter.kind, ParameterKind::Enum { .. }))
+            .filter(|parameter| {
+                !matches!(
+                    parameter.kind,
+                    ParameterKind::Enum { .. } | ParameterKind::Slot { .. }
+                )
+            })
             .cloned()
             .collect()
     };
@@ -3266,10 +3650,16 @@ fn binding_steps(
         }
         owner = document.parent_of(id);
     }
+    if entity.authored.bindings.get(&BindingField::Slot) != before.get(&BindingField::Slot) {
+        return Err(AdapterError::UnsupportedDocument(format!(
+            "{pointer}: slot target bindings are read-only"
+        )));
+    }
     let field_name = |field: BindingField| match field {
         BindingField::Visible => "visible",
         BindingField::TextContent => "characters",
         BindingField::Component => "mainComponent",
+        BindingField::Slot => "slot",
     };
     let mut steps = Vec::new();
     let layer = host_ref(host);
@@ -3405,6 +3795,33 @@ fn layout_params(entity: &Entity, params: &mut Map<String, Value>) -> Result<(),
                 }
             };
             params.insert("crossAlign".to_owned(), json!(align));
+            let main = MAIN_ALIGNMENTS
+                .iter()
+                .find_map(|(key, align)| (*align == layout.stack.main_align).then_some(key))
+                .ok_or_else(|| {
+                    AdapterError::UnsupportedDocument("unknown stack main alignment".to_owned())
+                })?;
+            params.insert("mainAlign".to_owned(), json!(main));
+            params.insert("wrap".to_owned(), json!(layout.stack.wrap.is_some()));
+            if let Some(wrap) = layout.stack.wrap {
+                params.insert("crossGap".to_owned(), json!(wrap.cross_gap));
+                params.insert(
+                    "contentAlign".to_owned(),
+                    json!(if wrap.distribute_lines {
+                        "spaceBetween"
+                    } else {
+                        "auto"
+                    }),
+                );
+            }
+            if entity
+                .authored
+                .visual
+                .stroke
+                .is_some_and(|stroke| stroke.align == StrokeAlign::Inside)
+            {
+                params.insert("strokesIncluded".to_owned(), json!(false));
+            }
         }
         (family, _) => {
             return Err(AdapterError::UnsupportedDocument(format!(
@@ -3526,6 +3943,14 @@ fn entity_params(
                 })?;
             params.insert("strokes".to_owned(), json!([color]));
             params.insert("strokeWeight".to_owned(), json!(stroke.width));
+            params.insert(
+                "strokeSides".to_owned(),
+                json!(
+                    stroke
+                        .sides
+                        .map(|sides| [sides.top, sides.right, sides.bottom, sides.left])
+                ),
+            );
             let align = match stroke.align {
                 StrokeAlign::Inside => "inside",
                 StrokeAlign::Center => "center",
@@ -3639,6 +4064,7 @@ pub fn plan_nodes_in(
                 .collect()
         })
         .unwrap_or_default();
+    let protected = protect_structural_definitions(&current.document, document)?;
     let host_of: BTreeMap<EntityId, String> = current
         .correspondence
         .nodes
@@ -3762,7 +4188,7 @@ pub fn plan_nodes_in(
     let mut visited = BTreeSet::new();
     while let Some((id, parent)) = queue.first().copied() {
         queue.remove(0);
-        if !visited.insert(id) {
+        if !visited.insert(id) || protected.contains(&id) {
             continue;
         }
         let entity = document
@@ -3796,6 +4222,19 @@ pub fn plan_nodes_in(
                 let empty = InstanceState::default();
                 let wanted = entity.authored.instance.as_ref().unwrap_or(&empty);
                 let present = existing.authored.instance.as_ref().unwrap_or(&empty);
+                let switches_variant = switches_variant(present, wanted);
+                if switches_variant
+                    && document
+                        .entities
+                        .get(after)
+                        .and_then(|entity| entity.authored.component.as_ref())
+                        .is_some_and(|definition| definition.alternate_trees().next().is_some())
+                    && (!wanted.overrides.is_empty() || !present.overrides.is_empty())
+                {
+                    return Err(AdapterError::UnsupportedDocument(format!(
+                        "{pointer}: reset overrides before switching a structural variant"
+                    )));
+                }
                 if wanted.overrides != present.overrides {
                     let targets = instance_targets(snapshot, &host, &current.correspondence)
                         .ok_or_else(|| {
@@ -3840,6 +4279,13 @@ pub fn plan_nodes_in(
                         });
                     }
                 }
+                deferred.extend(slot_steps(
+                    &host_ref(&host),
+                    wanted,
+                    present,
+                    &references,
+                    switches_variant,
+                )?);
             }
             let existing_parent = current.document.parent_of(id);
             if existing_parent != parent {
@@ -3978,12 +4424,21 @@ pub fn plan_nodes_in(
                         true,
                         &references,
                     )?;
-                    deferred.push(CommandStep {
-                        command: "instance.setProperties".to_owned(),
-                        params: json!({"ids": [reference.clone()], "properties": properties}),
-                        name: None,
-                    });
+                    if !properties.is_empty() {
+                        deferred.push(CommandStep {
+                            command: "instance.setProperties".to_owned(),
+                            params: json!({"ids": [reference.clone()], "properties": properties}),
+                            name: None,
+                        });
+                    }
                 }
+                deferred.extend(slot_steps(
+                    &reference,
+                    &state,
+                    &InstanceState::default(),
+                    &references,
+                    false,
+                )?);
                 planned.nodes.insert(placeholder, id);
                 references.insert(id, reference);
                 continue;
@@ -4041,6 +4496,9 @@ pub fn plan_nodes_in(
     };
     let ordering = import_nodes_in(&simulated, &planned, planned_context)?;
     for (id, entity) in &document.entities {
+        if protected.contains(id) {
+            continue;
+        }
         let Some(observed) = ordering.document.entities.get(id) else {
             continue;
         };
@@ -4155,9 +4613,12 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
     };
     for (key, value) in params {
         match key.as_str() {
+            "strokeSides" if value.is_null() => {
+                object.remove("strokeSides");
+            }
             "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
             | "strokeWeight" | "strokeAlign" | "clip" | "rotation" | "fontFamily" | "fontStyle"
-            | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" => {
+            | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" | "strokeSides" => {
                 object.insert(key.clone(), value.clone());
             }
             // One style over the whole text stays over the whole new text.
@@ -4215,7 +4676,8 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
                 });
                 layout["mode"] = json!(mode);
             }
-            "gap" | "padding" | "crossAlign" => {
+            "gap" | "crossGap" | "padding" | "crossAlign" | "mainAlign" | "contentAlign"
+            | "wrap" | "strokesIncluded" => {
                 let layout = object
                     .entry("layout")
                     .or_insert_with(|| json!({"mode": "none"}));
@@ -4251,10 +4713,10 @@ fn override_groups(key: &str, root: bool) -> &'static [&'static str] {
         "visible" => &["visible"],
         "opacity" => &["opacity"],
         "cornerRadius" => &["corners"],
-        "strokes" | "strokeWeight" | "strokeAlign" => &["strokes"],
-        "gap" => &["gap"],
+        "strokes" | "strokeWeight" | "strokeAlign" | "strokeSides" => &["strokes"],
+        "gap" | "crossGap" => &["gap"],
         "padding" => &["padding"],
-        "crossAlign" => &["alignment"],
+        "mainAlign" | "crossAlign" | "contentAlign" => &["alignment"],
         "characters" => &["characters"],
         "fontFamily" | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign"
         | "textAutoResize" => &["textStyle"],
@@ -4334,7 +4796,7 @@ fn reset_override(roots: &mut [Value], id: &str, group: &str) -> Option<()> {
         "visible" => &["visible"],
         "opacity" => &["opacity"],
         "corners" => &["cornerRadius"],
-        "strokes" => &["strokes", "strokeWeight", "strokeAlign"],
+        "strokes" => &["strokes", "strokeWeight", "strokeAlign", "strokeSides"],
         "size" => &["width", "height", "sizing"],
         "characters" => &["characters"],
         "textStyle" => &[
@@ -4416,7 +4878,12 @@ fn instance_targets(
         for (child, layer) in instance.iter().zip(definition) {
             let entity = correspondence.nodes.get(&host_id(layer).ok()?)?;
             out.insert(*entity, host_id(child).ok()?);
-            if node_type(child) != "INSTANCE" {
+            if node_type(child) != "INSTANCE"
+                && !child
+                    .get("overrides")
+                    .and_then(Value::as_array)
+                    .is_some_and(|groups| groups.iter().any(|group| group == "slot"))
+            {
                 pair(children(child), children(layer), correspondence, out)?;
             }
         }
@@ -4426,7 +4893,12 @@ fn instance_targets(
     let main_id = main_component(instance)?;
     let main = find(&snapshot.roots, &main_id)?;
     let definition = match parent_of(&snapshot.roots, &main_id) {
-        Some(set) if node_type(set) == "COMPONENT_SET" => children(set).first()?,
+        Some(set)
+            if node_type(set) == "COMPONENT_SET"
+                && !correspondence.nodes.contains_key(&main_id) =>
+        {
+            children(set).first()?
+        }
         _ => main,
     };
     let mut out = BTreeMap::new();
@@ -4511,7 +4983,7 @@ fn override_steps(
             let value = match value {
                 ParameterValue::Boolean(value) => json!(value),
                 ParameterValue::Text(value) | ParameterValue::Enum(value) => json!(value),
-                ParameterValue::Component(_) => {
+                ParameterValue::Component(_) | ParameterValue::Slot(_) => {
                     return Err(unsupported(
                         "instance-swap values of nested instances are not planned",
                     ));
@@ -4573,6 +5045,15 @@ fn override_steps(
                     })?;
                 params.insert("strokes".to_owned(), json!([color]));
                 params.insert("strokeWeight".to_owned(), json!(stroke.width));
+                params.insert(
+                    "strokeSides".to_owned(),
+                    json!(stroke.sides.map(|sides| [
+                        sides.top,
+                        sides.right,
+                        sides.bottom,
+                        sides.left
+                    ])),
+                );
                 let align = match stroke.align {
                     StrokeAlign::Inside => "inside",
                     StrokeAlign::Center => "center",
@@ -4887,6 +5368,84 @@ fn switch_variant(roots: &mut [Value], id: &str, properties: &Map<String, Value>
     Some(())
 }
 
+fn slot_path(node: &Value, name: &str) -> Option<Vec<usize>> {
+    fn visit(node: &Value, name: &str, path: &mut Vec<usize>) -> bool {
+        if node.get("slot").and_then(Value::as_str) == Some(name) {
+            return true;
+        }
+        for (index, child) in children(node).iter().enumerate() {
+            if node_type(child) == "INSTANCE" {
+                continue;
+            }
+            path.push(index);
+            if visit(child, name, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = Vec::new();
+    visit(node, name, &mut path).then_some(path)
+}
+
+fn simulate_slot(
+    roots: &mut [Value],
+    instance: &str,
+    name: &str,
+    insert: Option<(&str, usize, bool)>,
+    step: usize,
+) -> Option<()> {
+    let instance_path = find_path(roots, instance)?;
+    let node = node_at(roots, &instance_path)?;
+    let mut destination = instance_path.clone();
+    destination.extend(slot_path(node, name)?);
+    let main = main_component(node)?;
+    let (items, mark) = if let Some((component, index, replace)) = insert {
+        let source_path = find_path(roots, component)?;
+        let source = node_at(roots, &source_path)?;
+        let source = if node_type(source) == "COMPONENT_SET" {
+            children(source).first()?
+        } else {
+            source
+        };
+        let source_id = host_id(source).ok()?;
+        let item = instantiate(source, &source_id, &format!("{instance}/slot/{step}"));
+        let mut items = if replace {
+            Vec::new()
+        } else {
+            children(node_at(roots, &destination)?).to_vec()
+        };
+        if index > items.len() {
+            return None;
+        }
+        items.insert(index, item);
+        (items, true)
+    } else {
+        let path = find_path(roots, &main)?;
+        let mut source = instantiate(node_at(roots, &path)?, &main, instance);
+        let mut source_path = vec![0];
+        source_path.extend(slot_path(&source, name)?);
+        let slot = node_at(std::slice::from_mut(&mut source), &source_path)?;
+        (children(slot).to_vec(), false)
+    };
+    let destination = node_at(roots, &destination)?.as_object_mut()?;
+    destination.remove("childCount");
+    destination.insert("children".to_owned(), Value::Array(items));
+    let groups = destination
+        .entry("overrides")
+        .or_insert(json!([]))
+        .as_array_mut()?;
+    groups.retain(|group| group != "slot");
+    if mark {
+        groups.push(json!("slot"));
+    }
+    if groups.is_empty() {
+        destination.remove("overrides");
+    }
+    Some(())
+}
+
 /// Applies node plan steps to a snapshot copy with `FigCraft`'s documented
 /// semantics for the commands this profile emits.
 #[expect(
@@ -5044,6 +5603,38 @@ fn simulate(
                 if let Some(name) = &step.name {
                     names.insert(name.clone(), placeholder);
                 }
+            }
+            "instance.slotInsert" | "instance.resetSlot" => {
+                let id = params
+                    .get("id")
+                    .and_then(|id| reference_id(id, &names))
+                    .ok_or_else(|| fail(index))?;
+                let slot = params
+                    .get("slot")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                let component = params
+                    .get("component")
+                    .and_then(|component| reference_id(component, &names));
+                let offset = params
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .unwrap_or_default();
+                let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
+                if step.command == "instance.slotInsert" && component.is_none() {
+                    return Err(fail(index));
+                }
+                simulate_slot(
+                    &mut roots,
+                    &id,
+                    slot,
+                    component
+                        .as_deref()
+                        .map(|component| (component, offset, replace)),
+                    index,
+                )
+                .ok_or_else(|| fail(index))?;
             }
             "instance.setProperties" => {
                 let properties = params

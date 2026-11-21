@@ -256,9 +256,7 @@ fn runtime_trials() -> Result<Vec<Value>, String> {
         .iter()
         .find_map(|command| match command {
             DrawCommand::Text { run, outlines, .. } => Some((run.as_ref(), outlines.as_ref())),
-            DrawCommand::Rect { .. } | DrawCommand::Ellipse { .. } | DrawCommand::Image { .. } => {
-                None
-            }
+            _ => None,
         })
         .ok_or_else(|| "exact packaged font did not lower a text command".to_owned())?;
     let expected_width = run

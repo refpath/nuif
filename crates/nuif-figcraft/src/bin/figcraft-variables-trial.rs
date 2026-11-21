@@ -318,17 +318,28 @@ fn trial(host: &Host) -> Result<Value, String> {
         .map_err(|e| error(&e))?;
 
     let layers = layers(host)?;
+    let geometry = stack_geometry(host)?;
     let components = components(host)?;
-    let sets = sets(host)?;
+    let matching_sets = sets(host, false)?;
+    let alternate_host = Host {
+        cli: host.cli.clone(),
+        work: host.work.join("structural-sets"),
+    };
+    std::fs::create_dir_all(&alternate_host.work).map_err(|error| error.to_string())?;
+    let structural_sets = sets(&alternate_host, true)?;
+    let slots = slots(host)?;
     let swaps = swaps(host)?;
     let bindings = bindings(host)?;
     let styles = styles(host)?;
     let passed = layers["passed"] == json!(true)
+        && geometry["passed"] == json!(true)
         && styles["passed"] == json!(true)
         && bindings["passed"] == json!(true)
         && swaps["passed"] == json!(true)
         && components["passed"] == json!(true)
-        && sets["passed"] == json!(true)
+        && matching_sets["passed"] == json!(true)
+        && structural_sets["passed"] == json!(true)
+        && slots["passed"] == json!(true)
         && create_hash_equal
         && noop.steps.is_empty()
         && edit_ok
@@ -352,8 +363,11 @@ fn trial(host: &Host) -> Result<Value, String> {
             "noop_plan_steps": link_noop.steps.len(),
         },
         "layers": layers,
+        "stack_geometry": geometry,
         "components": components,
-        "sets": sets,
+        "sets": matching_sets,
+        "structural_sets": structural_sets,
+        "slots": slots,
         "swaps": swaps,
         "bindings": bindings,
         "styles": styles,
@@ -376,6 +390,236 @@ fn node_snapshot(lines: &[Value]) -> NodeSnapshot {
 
 /// Layer scenario: identity writes, host edit, duplicate repair, and a
 /// NUIF-side addition with reordering, all through the real CLI.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the native slot round trip shares one host file and fixture"
+)]
+fn slots(host: &Host) -> Result<Value, String> {
+    use nuif_core::{InstanceState, ParameterValue};
+    let message = |error: nuif_figcraft::AdapterError| error.to_string();
+    let file = host.work.join("slots.figcraft");
+    let script = [
+        command(
+            "node.create",
+            json!({"type": "component", "name": "Card", "width": 100, "height": 64}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "frame", "name": "Body", "width": 80, "height": 32,
+            "parent": {"$step": 0}, "props": {"layout": "horizontal", "gap": 4}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "rectangle", "name": "Default content", "width": 25,
+            "height": 10, "parent": {"$step": 1}}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "component", "name": "Icon", "width": 12, "height": 12}),
+        ),
+        command(
+            "node.create",
+            json!({"type": "component", "name": "Tag", "width": 24, "height": 12}),
+        ),
+        command(
+            "component.makeSlot",
+            json!({"id": {"$step": 1}, "name": "Content",
+            "preferred": [{"$step": 3}, {"$step": 4}]}),
+        ),
+        command(
+            "instance.create",
+            json!({"component": {"$step": 0}, "x": 140, "y": 0}),
+        ),
+        command("node.get", json!({"id": {"$step": 6}})),
+    ];
+    let built = host.run("slots-build.json", &script, None, &file)?;
+    host.run(
+        "slots-target-property.json",
+        &[command(
+            "component.addProperty",
+            json!({
+                "id": built[4]["result"]["id"], "name": "Tint", "type": "boolean", "default": true
+            }),
+        )],
+        Some(&file),
+        &file,
+    )?;
+    let ids = [
+        built[0]["result"]["id"].clone(),
+        built[1]["result"]["id"].clone(),
+        built[3]["result"]["id"].clone(),
+        built[4]["result"]["id"].clone(),
+        built[6]["result"]["id"].clone(),
+        built[7]["result"]["children"][0]["id"].clone(),
+    ];
+    let apply = |name: &str, mut steps: Vec<CommandStep>| -> Result<NodeSnapshot, String> {
+        let after = steps.len();
+        steps.extend(ids.iter().map(|id| command("node.get", json!({"id": id}))));
+        let results = host.run(name, &steps, Some(&file), &file)?;
+        Ok(node_snapshot(&results[after..]))
+    };
+    let snapshot = apply("slots-get.json", Vec::new())?;
+    let original = import_nodes(&snapshot, &NodeCorrespondence::default()).map_err(message)?;
+    let resolve = |index: usize| {
+        original
+            .correspondence
+            .nodes
+            .get(&ids[index].to_string())
+            .copied()
+            .ok_or("missing slot correspondence")
+    };
+    let instance = resolve(4)?;
+    let mut edited = original.document.clone();
+    edited
+        .entities
+        .get_mut(&instance)
+        .ok_or("missing slot instance")?
+        .authored
+        .instance = Some(InstanceState {
+        parameters: std::collections::BTreeMap::from([(
+            "Content".to_owned(),
+            ParameterValue::Slot(vec![resolve(2)?, resolve(3)?]),
+        )]),
+        overrides: Vec::new(),
+    });
+    let options = HostOptions::default();
+    let insert =
+        plan_nodes(&edited, &snapshot, &original.correspondence, &options).map_err(message)?;
+    let filled = apply("slots-insert.json", insert.steps)?;
+    let reread = import_nodes(&filled, &original.correspondence).map_err(message)?;
+    let noop = plan_nodes(&edited, &filled, &reread.correspondence, &options).map_err(message)?;
+    let reset = plan_nodes(
+        &original.document,
+        &filled,
+        &reread.correspondence,
+        &options,
+    )
+    .map_err(message)?;
+    let restored = apply("slots-reset.json", reset.steps)?;
+    let restored = import_nodes(&restored, &original.correspondence).map_err(message)?;
+    let fills_match = reread.document == edited;
+    let restored_defaults = restored.document == original.document;
+    Ok(json!({
+        "replacements_match": fills_match,
+        "restored_defaults": restored_defaults,
+        "noop_plan_steps": noop.steps.len(),
+        "passed": fills_match && restored_defaults && noop.steps.is_empty()
+    }))
+}
+
+fn stack_geometry(host: &Host) -> Result<Value, String> {
+    let file = host.work.join("stack-geometry.figcraft");
+    let mut build = vec![command(
+        "node.create",
+        json!({
+            "type": "frame", "width": 100, "height": 64,
+            "props": {
+                "layout": "horizontal", "wrap": true, "gap": 8, "crossGap": 6,
+                "mainAlign": "spaceAround", "crossAlign": "center", "padding": 4
+            }
+        }),
+    )];
+    for height in [10, 18, 10, 10] {
+        build.push(command(
+            "node.create",
+            json!({
+                "type": "rectangle", "parent": {"$step": 0}, "width": 35, "height": height,
+                "props": {"stroke": "#111111", "strokeAlign": "inside", "strokeSides": [1, 2, 3, 4]}
+            }),
+        ));
+    }
+    build.push(command("node.get", json!({"id": {"$step": 0}})));
+    let created = host.run("stack-geometry-build.json", &build, None, &file)?;
+    let snapshot = node_snapshot(&created[5..]);
+    let original = import_nodes(&snapshot, &NodeCorrespondence::default())
+        .map_err(|error| format!("{error:?}"))?;
+    let root = original.document.roots[0];
+    let child = original.document.entities[&root].children[0];
+    let options = HostOptions::default();
+
+    let mut edited = original.document.clone();
+    edited
+        .entities
+        .get_mut(&root)
+        .ok_or("missing stack root")?
+        .authored
+        .layout
+        .stack
+        .main_align = nuif_core::MainAlign::SpaceBetween;
+    edited
+        .entities
+        .get_mut(&child)
+        .ok_or("missing stroked child")?
+        .authored
+        .visual
+        .stroke
+        .as_mut()
+        .ok_or("missing stroke")?
+        .sides = None;
+    let plan = plan_nodes(&edited, &snapshot, &original.correspondence, &options)
+        .map_err(|error| format!("{error:?}"))?;
+    let mut steps = plan.steps.clone();
+    steps.push(command(
+        "node.get",
+        json!({"id": created[0]["result"]["id"]}),
+    ));
+    let applied = host.run("stack-geometry-edit.json", &steps, Some(&file), &file)?;
+    let after = node_snapshot(&applied[plan.steps.len()..]);
+    let reread =
+        import_nodes(&after, &original.correspondence).map_err(|error| format!("{error:?}"))?;
+    let noop = plan_nodes(&edited, &after, &reread.correspondence, &options)
+        .map_err(|error| format!("{error:?}"))?;
+
+    let original_boxes = stack_geometry_boxes(&snapshot, &original)?;
+    let edited_boxes = stack_geometry_boxes(&after, &reread)?;
+    let boxes_match = original_boxes
+        .iter()
+        .chain(&edited_boxes)
+        .all(|entry| entry["matches"] == true);
+    let document_equal = reread.document == edited;
+    Ok(json!({
+        "initial_boxes": original_boxes,
+        "edited_boxes": edited_boxes,
+        "document_equal": document_equal,
+        "noop_plan_steps": noop.steps.len(),
+        "passed": boxes_match && document_equal && noop.steps.is_empty()
+    }))
+}
+
+fn stack_geometry_boxes(
+    snapshot: &NodeSnapshot,
+    imported: &nuif_figcraft::ImportedNodes,
+) -> Result<Vec<Value>, String> {
+    let document = &imported.document;
+    let context = nuif_layout::EvaluationContext::viewport(100.0, 64.0);
+    let layout = nuif_layout::evaluate(document, &context);
+    let children = snapshot.roots[0]["children"]
+        .as_array()
+        .ok_or("missing host children")?;
+    children
+        .iter()
+        .map(|node| {
+            let id = node["id"]
+                .as_u64()
+                .ok_or("missing host layer ID")?
+                .to_string();
+            let entity = imported
+                .correspondence
+                .nodes
+                .get(&id)
+                .ok_or("missing correspondence")?;
+            let rect = layout.boxes.get(entity).ok_or("missing resolved box")?;
+            let observed = [rect.x, rect.y, rect.width, rect.height];
+            let host_box = &node["absoluteBounds"];
+            let expected = ["x", "y", "width", "height"].map(|key| host_box[key].as_f64());
+            let matches = expected.iter().zip(observed).all(|(expected, observed)| {
+                expected.is_some_and(|expected| (expected - observed).abs() <= 0.01)
+            });
+            Ok(json!({"host": expected, "nuif": observed, "matches": matches}))
+        })
+        .collect()
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the layer scenario steps share host state"
@@ -1038,7 +1282,7 @@ fn components(host: &Host) -> Result<Value, String> {
     clippy::too_many_lines,
     reason = "the set scenario steps share host state"
 )]
-fn sets(host: &Host) -> Result<Value, String> {
+fn sets(host: &Host, structural: bool) -> Result<Value, String> {
     let error = |error: &dyn std::fmt::Display| error.to_string();
     let file = host.work.join("sets.figcraft");
     let script = vec![
@@ -1072,6 +1316,20 @@ fn sets(host: &Host) -> Result<Value, String> {
     let small = built[0]["result"]["id"].clone();
     let set = built[5]["result"]["id"].clone();
     let large = built[6]["result"]["id"].clone();
+    if structural {
+        host.run(
+            "sets-structural-child.json",
+            &[command(
+                "node.create",
+                json!({
+                    "type": "rectangle", "parent": large, "name": "Large-only badge",
+                    "width": 15, "height": 10
+                }),
+            )],
+            Some(&file),
+            &file,
+        )?;
+    }
     let large_node = host.run(
         "sets-variant.json",
         &[command("node.get", json!({"id": large}))],
@@ -1084,7 +1342,11 @@ fn sets(host: &Host) -> Result<Value, String> {
         &[
             command(
                 "node.set",
-                json!({"ids": [large], "padding": [12, 24, 12, 24]}),
+                json!({
+                    "ids": [large], "padding": [12, 24, 12, 24], "wrap": true,
+                    "mainAlign": "spaceBetween", "crossGap": 6,
+                    "stroke": "#111111", "strokeAlign": "outside", "strokeSides": [1, 2, 3, 4]
+                }),
             ),
             command("node.set", json!({"ids": [large_label], "fontSize": 16})),
             command(
@@ -1144,7 +1406,26 @@ fn sets(host: &Host) -> Result<Value, String> {
         .values()
         .find_map(|entity| entity.authored.component.as_ref())
         .map_or(0, |definition| definition.variants.len());
-    let import_ok = variants == 1 && mismatched(&imported.report) == 0;
+    let geometry_ok = imported.document.entities.values()
+        .find_map(|entity| entity.authored.component.as_ref())
+        .and_then(|definition| definition.variants.first())
+        .is_some_and(|variant| {
+            if structural {
+                return variant.alternate_tree.and_then(|id| imported.document.entities.get(&id))
+                    .is_some_and(|branch| branch.children.len() == 3
+                        && branch.authored.layout.stack.main_align == nuif_core::MainAlign::SpaceBetween
+                        && branch.authored.visual.stroke.is_some_and(|stroke| stroke.sides.is_some()));
+            }
+            variant.overrides.iter().any(|item| matches!(&item.value,
+                nuif_core::OverrideValue::Layout(layout)
+                    if layout.stack.main_align == nuif_core::MainAlign::SpaceBetween
+                        && layout.stack.wrap == Some(nuif_core::StackWrap { cross_gap: 6.0, distribute_lines: false })
+            )) && variant.overrides.iter().any(|item| matches!(item.value,
+                nuif_core::OverrideValue::Stroke(Some(stroke))
+                    if stroke.sides == Some(nuif_core::Edges { top: 1.0, right: 2.0, bottom: 3.0, left: 4.0 })
+            ))
+        });
+    let import_ok = variants == 1 && geometry_ok && mismatched(&imported.report) == 0;
 
     let identity = plan_nodes_with(
         &imported.document,
@@ -1240,6 +1521,7 @@ fn sets(host: &Host) -> Result<Value, String> {
     Ok(json!({
         "variants": variants,
         "import_ok": import_ok,
+        "geometry_overrides": geometry_ok,
         "identity_ok": identity_ok,
         "edit_steps": edit.steps.len(),
         "edit_ok": edit_ok,

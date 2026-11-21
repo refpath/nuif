@@ -24,11 +24,11 @@ is invalid.
 
 Envelope version 4 lets a text request the face declared on its font asset
 instead of exact bytes, adds relative line heights with optional whole-pixel
-snapping, half-leading, letter spacing, alignment, a stored word-wrap intent,
-overflow and a glyph colour. Name-only faces evaluate with a named estimate
-and are reported `approximated` in layout and `unsupported` in render; exact
-bytes remain the conformance baseline and core evaluation never queries a
-platform font database.
+snapping, half-leading, letter spacing, alignment, width-dependent word wrapping,
+overflow and a glyph colour. Name-only faces use estimated intrinsic widths. Layout measures their
+word breaks with the same bundled Noto Sans subset as the CPU renderer.
+Both report approximation. Exact bytes remain the text conformance baseline. Evaluation
+uses no platform font database.
 
 ## Entity visual properties (RFC 0016)
 
@@ -42,6 +42,9 @@ then its children in `children` order inside its clip, then its stroke, all
 inside its opacity group. An evaluator that does not implement a property
 MUST report it at its pointer and MUST NOT paint the affected subtree as if
 the property were absent.
+
+Envelope version 7 supports explicit per-side widths on boxes
+([RFC 0020](../rfcs/0020-stack-arrangement-and-side-strokes.md)).
 
 ## Asset and resource boundary
 

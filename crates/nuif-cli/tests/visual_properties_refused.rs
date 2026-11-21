@@ -48,6 +48,7 @@ fn variants() -> Vec<(&'static str, VisualProperties)> {
                     },
                     width: 1.0,
                     align: StrokeAlign::Inside,
+                    sides: None,
                 }),
                 ..base
             },
@@ -64,7 +65,7 @@ fn variants() -> Vec<(&'static str, VisualProperties)> {
 
 fn with_visual(mut document: Document, visual: VisualProperties) -> Document {
     let root = document.roots[0];
-    document.entities.get_mut(&root).unwrap().authored.visual = visual;
+    document.entities.get_mut(&root).unwrap().authored.visual = visual.into();
     document.normalize_schema_version();
     document
 }

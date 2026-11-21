@@ -373,8 +373,8 @@ pub struct AuthoredProperties {
     #[serde(default)]
     pub values: BTreeMap<String, PropertyValue>,
     /// Visual properties (RFC 0016, envelope version 3).
-    #[serde(default, skip_serializing_if = "VisualProperties::is_default")]
-    pub visual: VisualProperties,
+    #[serde(default, skip_serializing_if = "AuthoredVisual::is_default")]
+    pub visual: AuthoredVisual,
     /// Parameters and variants; only on `Component` entities (RFC 0018,
     /// envelope version 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,7 +403,7 @@ impl Default for AuthoredProperties {
             image: None,
             responsive: Vec::new(),
             values: BTreeMap::new(),
-            visual: VisualProperties::default(),
+            visual: AuthoredVisual::default(),
             component: None,
             bindings: BTreeMap::new(),
             instance: None,
@@ -443,6 +443,8 @@ pub struct LayoutStyle {
     pub align: Align,
     #[serde(default, skip_serializing_if = "GridStyle::is_default")]
     pub grid: GridStyle,
+    #[serde(default, skip_serializing_if = "StackStyle::is_default")]
+    pub stack: StackStyle,
 }
 
 impl Default for LayoutStyle {
@@ -454,7 +456,81 @@ impl Default for LayoutStyle {
             padding: Edges::default(),
             align: Align::Start,
             grid: GridStyle::default(),
+            stack: StackStyle::default(),
         }
+    }
+}
+
+/// First document envelope with stack alignment, stack wrapping and per-side strokes.
+pub const EXTENDED_GEOMETRY_SCHEMA_VERSION: u32 = 7;
+
+/// Alignment and wrapping of a stack's in-flow children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackStyle {
+    #[serde(default, skip_serializing_if = "MainAlign::is_default")]
+    pub main_align: MainAlign,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<StackWrap>,
+}
+
+impl StackStyle {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MainAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+impl MainAlign {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde passes fields by reference"
+    )]
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackWrap {
+    pub cross_gap: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub distribute_lines: bool,
+}
+
+impl LayoutStyle {
+    fn validate_stack(&self, id: EntityId, diagnostics: &mut Vec<Diagnostic>) {
+        let reason = if self.stack.is_default() {
+            return;
+        } else if self.family != LayoutFamily::Stack {
+            "stack alignment and wrapping require the stack layout family"
+        } else if self
+            .stack
+            .wrap
+            .is_some_and(|wrap| !wrap.cross_gap.is_finite() || wrap.cross_gap < 0.0)
+        {
+            "stack cross gap must be finite and non-negative"
+        } else {
+            return;
+        };
+        diagnostics.push_capped(Diagnostic::error(
+            "LAYOUT_STACK_STYLE_INVALID",
+            reason,
+            Some(id),
+        ));
     }
 }
 
@@ -1877,6 +1953,10 @@ pub fn validate(document: &Document) -> Vec<Diagnostic> {
 
 fn validate_entity(document: &Document, entity: &Entity, diagnostics: &mut Vec<Diagnostic>) {
     validate_authored_numbers(entity, diagnostics);
+    entity
+        .authored
+        .layout
+        .validate_stack(entity.id, diagnostics);
     validate_grid_style(entity, diagnostics);
     validate_entity_identifiers(document, entity, diagnostics);
     if let Some(text) = &entity.authored.text {

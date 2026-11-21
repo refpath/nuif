@@ -398,10 +398,10 @@ run and permission-cleared real token sheets remain open. The
 with stack auto layout, sizing and one solid fill, carries other layers
 opaquely, keeps identity in `pluginData` with duplicate repair, and passed a
 native layer scenario. Proposed RFC 0016 adds entity visibility, group opacity,
-rotation, corner radii, one solid stroke and clipping as envelope version 3;
-layout excludes hidden entities, exporters refuse what they do not map, CPU
-rendering of the other properties is interim (reported and suppressed), and the
-layer profile maps all but rotation. Proposed RFC 0017 adds name-identified
+rotation, corner radii, one solid stroke and clipping as envelope version 3.
+Layout excludes hidden entities. The CPU renderer evaluates visual properties
+in containment order. The layer profile maps right-angle rotation for fixed-size
+freeform layers. Proposed RFC 0017 adds name-identified
 linked font faces and text style as envelope version 4, and the layer profile
 maps plain single-style FigCraft text to them. Proposed RFC 0018 adds component
 parameters, variants as enum configurations over one definition tree,
@@ -417,5 +417,12 @@ A read-only dry run on a production design-system file showed that variable
 bindings on layer properties and named styles block most real layers.
 Proposed RFC 0019 adds token bindings on entity properties (envelope version
 6), and the layer profile maps and plans FigCraft variable bindings; named
-styles come next, followed by slot properties, variant edits and other
-rotation angles.
+styles are retained as source references. Proposed RFC 0020 maps stack
+main-axis alignment, wrapping and per-side strokes to envelope version 7.
+The CPU renderer lays out styled glyphs and previews linked faces with a
+bundled Noto Sans subset. Word wrapping uses the resolved width for layout
+and CPU text. Proposed RFC 0021 adds alternate variant trees and named slots
+in envelope version 8. The FigCraft profile imports complete structural
+variants and plans instance selection, ordered slot replacements and slot
+resets. Host definition editing for structural variants, arbitrary slot
+content and additional FigCraft rotation angles remain open.

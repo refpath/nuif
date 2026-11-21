@@ -2296,6 +2296,7 @@ fn build_wasm_bindings(node_output: &Path, web_output: &Path) -> Result<(), Stri
         )
         .map_err(|error| error.to_string())?;
     }
+    copy_preview_font_license(web_output)?;
     fs::copy(
         "crates/nuif-wasm/package.json",
         web_output.join("package.json"),
@@ -2313,6 +2314,15 @@ fn wasm_bindgen_binary() -> PathBuf {
         } else {
             "wasm-bindgen"
         })
+}
+
+fn copy_preview_font_license(output: &Path) -> Result<(), String> {
+    fs::copy(
+        "crates/nuif-text/assets/OFL-NotoSans.txt",
+        output.join("OFL-NotoSans.txt"),
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 fn wasm_package() -> Result<(), String> {
@@ -2437,6 +2447,7 @@ fn mcp_package() -> Result<(), String> {
     for license in ["LICENSE-APACHE", "LICENSE-MIT"] {
         fs::copy(license, package_root.join(license)).map_err(|error| error.to_string())?;
     }
+    copy_preview_font_license(&package_root)?;
     fs::copy("crates/nuif-mcp/README.md", package_root.join("README.md"))
         .map_err(|error| error.to_string())?;
     fs::copy(report, package_root.join("conformance-report.json"))
@@ -2499,6 +2510,7 @@ fn cli_package() -> Result<(), String> {
     for license in ["LICENSE-APACHE", "LICENSE-MIT"] {
         fs::copy(license, package_root.join(license)).map_err(|error| error.to_string())?;
     }
+    copy_preview_font_license(&package_root)?;
     fs::copy("crates/nuif-cli/README.md", package_root.join("README.md"))
         .map_err(|error| error.to_string())?;
     let smoke = serde_json::json!({
@@ -2651,6 +2663,7 @@ fn copy_ffi_package_sources(
     for license in ["LICENSE-APACHE", "LICENSE-MIT"] {
         fs::copy(license, package_root.join(license)).map_err(|error| error.to_string())?;
     }
+    copy_preview_font_license(package_root)?;
     Ok(())
 }
 
@@ -3127,6 +3140,7 @@ fn copy_wasm_package_files(
     let expected_names = [
         "LICENSE-APACHE",
         "LICENSE-MIT",
+        "OFL-NotoSans.txt",
         "README.md",
         "nuif.d.ts",
         "nuif.js",
@@ -5282,6 +5296,7 @@ pub(crate) fn build_editor_package() -> Result<EditorPackage, String> {
     for license in ["LICENSE-APACHE", "LICENSE-MIT"] {
         fs::copy(license, package_root.join(license)).map_err(|error| error.to_string())?;
     }
+    copy_preview_font_license(&package_root)?;
     write_package_readme(&package_root.join("README.txt"), &version)?;
     let archive = verify_editor_package(
         &binary,

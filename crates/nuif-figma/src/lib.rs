@@ -742,12 +742,12 @@ fn snapshot_from_document(
             "tokens, relations, assets and extensions are outside the snapshot profile",
         );
     }
-    report
-        .fidelity
-        .extend(nuif_adapter::document_visual_issues(document));
-    report
-        .fidelity
-        .extend(nuif_adapter::document_component_issues(document));
+    report.fidelity.extend(
+        nuif_adapter::document_visual_issues(document)
+            .into_iter()
+            .chain(nuif_adapter::document_component_issues(document))
+            .chain(nuif_adapter::document_stack_issues(document)),
+    );
     if !report.is_lossless() || root.is_none() {
         return Err(AdapterError::UnsupportedProfile {
             reason: "one or more document properties are outside the bounded profile".to_owned(),

@@ -302,7 +302,10 @@ fn raster_trials(cases: &[RasterCase]) -> Result<(Vec<Value>, bool), String> {
                 DrawCommand::Text { run, .. } => Some(run.serialized_glyphs.clone()),
                 DrawCommand::Rect { .. }
                 | DrawCommand::Ellipse { .. }
-                | DrawCommand::Image { .. } => None,
+                | DrawCommand::Image { .. }
+                | DrawCommand::BeginVisual { .. }
+                | DrawCommand::ClipChildren { .. }
+                | DrawCommand::EndVisual { .. } => None,
             })
             .collect::<Vec<_>>();
         let lossless_text = first.scene.fidelity.iter().any(|item| {
@@ -418,7 +421,10 @@ fn text_commands(scene: &nuif_render::RenderScene, entity: EntityId) -> Vec<(Str
             DrawCommand::Rect { .. }
             | DrawCommand::Ellipse { .. }
             | DrawCommand::Image { .. }
-            | DrawCommand::Text { .. } => None,
+            | DrawCommand::Text { .. }
+            | DrawCommand::BeginVisual { .. }
+            | DrawCommand::ClipChildren { .. }
+            | DrawCommand::EndVisual { .. } => None,
         })
         .collect()
 }

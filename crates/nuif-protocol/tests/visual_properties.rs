@@ -72,6 +72,7 @@ fn each_property_round_trips_and_its_inverse_restores_exact_bytes() {
             color: black(),
             width: 2.0,
             align: StrokeAlign::Outside,
+            sides: None,
         })),
         VisualValue::ClipContent(true),
     ];
@@ -120,6 +121,7 @@ fn invalid_values_are_refused_atomically_with_their_codes() {
             color: Color { red, ..black() },
             width,
             align: StrokeAlign::Inside,
+            sides: None,
         }))
     };
     assert_eq!(
@@ -142,4 +144,76 @@ fn overlapping_corner_radii_scale_proportionally() {
     assert_eq!(resolved, CornerRadii::uniform(50.0));
     let untouched = resolve_corner_radii(CornerRadii::uniform(10.0), 100.0, 100.0);
     assert_eq!(untouched, CornerRadii::uniform(10.0));
+}
+
+#[test]
+fn stack_wrapping_and_side_widths_round_trip_and_invert_together() {
+    use nuif_codec::Decoder as _;
+    use nuif_core::{Edges, LayoutFamily, LayoutStyle, MainAlign, StackStyle, StackWrap};
+
+    let mut document = document();
+    let initial = DeterministicCbor.encode(&document).unwrap();
+    let layout = LayoutStyle {
+        family: LayoutFamily::Stack,
+        stack: StackStyle {
+            main_align: MainAlign::SpaceBetween,
+            wrap: Some(StackWrap {
+                cross_gap: 6.0,
+                distribute_lines: true,
+            }),
+        },
+        ..LayoutStyle::default()
+    };
+    let stroke = Stroke {
+        color: black(),
+        width: 1.0,
+        align: StrokeAlign::Inside,
+        sides: Some(Edges {
+            top: 1.0,
+            right: 2.0,
+            bottom: 3.0,
+            left: 4.0,
+        }),
+    };
+    assert_eq!(
+        refusal(ELLIPSE, VisualValue::Stroke(Some(stroke))),
+        ["VISUAL_STROKE_KIND_INVALID"]
+    );
+    let mut patch = set(ROOT, VisualValue::Stroke(Some(stroke)));
+    patch.transactions[0].operations.push(Operation::SetLayout {
+        entity: ROOT,
+        value: layout.clone(),
+    });
+    let inverse = apply_patch_with_inverse(&mut document, &patch).unwrap();
+    assert_eq!(document.schema_version, 7);
+    assert_eq!(document.entities[&ROOT].authored.layout, layout);
+    let encoded = DeterministicCbor.encode(&document).unwrap();
+    assert_eq!(DeterministicCbor.decode(&encoded).unwrap(), document);
+    assert_eq!(
+        CanonicalText
+            .decode(&CanonicalText.encode(&document).unwrap())
+            .unwrap(),
+        document
+    );
+
+    let invalid = Patch {
+        base_revision: None,
+        transactions: vec![Transaction {
+            id: 2,
+            operations: vec![Operation::SetLayout {
+                entity: ROOT,
+                value: LayoutStyle {
+                    family: LayoutFamily::Freeform,
+                    ..layout
+                },
+            }],
+        }],
+    };
+    assert!(matches!(
+        apply_patch_with_inverse(&mut document, &invalid),
+        Err(ApplyError::InvalidResult { codes }) if codes == ["LAYOUT_STACK_STYLE_INVALID"]
+    ));
+    assert_eq!(DeterministicCbor.encode(&document).unwrap(), encoded);
+    apply_patch_with_inverse(&mut document, &inverse).unwrap();
+    assert_eq!(DeterministicCbor.encode(&document).unwrap(), initial);
 }

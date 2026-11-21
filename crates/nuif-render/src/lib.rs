@@ -1,9 +1,14 @@
 #![doc = "Renderer-independent scene lowering and deterministic CPU rasterization."]
 
+mod visual;
+
+use visual::{Layers, Rotation, Shape};
+
 use nuif_core::{
-    AffineTransform, AssetId, AssetKind, Color as ModelColor, ColorSpace, Document, EntityId,
-    EntityKind, Fidelity, ImageCrop, ImageFit, ImagePaint, ImageSampling, ResourceDigest,
-    ShapeKind, TextFontBinding, resolve_text_font_binding,
+    AffineTransform, AssetId, AssetKind, Color as ModelColor, ColorSpace, CornerRadii, Document,
+    Entity, EntityId, EntityKind, Fidelity, ImageCrop, ImageFit, ImagePaint, ImageSampling,
+    LeadingModel, ResourceDigest, ShapeKind, TextAlign, TextFontBinding, TextOverflow,
+    TextVerticalAlign, TextWrap, VisualProperties, resolve_text_font_binding,
 };
 use nuif_layout::{EvaluationContext, LayoutSnapshot, Rect, WritingDirection};
 use nuif_media::{
@@ -13,8 +18,9 @@ use nuif_media::{
 use nuif_text::{
     CLUSTER_UNIT, GlyphOutline, MAX_SHAPING_CODEPOINTS, OUTLINE_COORDINATE_DENOMINATOR,
     OUTLINE_EXTRACTOR_NAME, OUTLINE_EXTRACTOR_VERSION, OutlineCommand, OutlinePoint,
-    PINNED_FONT_SHA256, PackagedResourceFont, ShapeRequest, ShapedRun, TextDirection, TextError,
-    outline_glyph, shape_hard_lines,
+    PINNED_FONT_SHA256, PREVIEW_FONT_SHA256, PackagedResourceFont, ResourceFont, ShapeRequest,
+    ShapedRun, TextDirection, TextError, outline_glyph, preview_font, shape, shape_hard_lines,
+    shape_wrapped_lines,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +53,18 @@ impl From<ModelColor> for Color {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum DrawCommand {
+    BeginVisual {
+        entity: EntityId,
+        rect: Rect,
+        visual: Box<VisualProperties>,
+        ellipse: bool,
+    },
+    ClipChildren {
+        entity: EntityId,
+    },
+    EndVisual {
+        entity: EntityId,
+    },
     Rect {
         entity: EntityId,
         rect: Rect,
@@ -63,6 +81,8 @@ pub enum DrawCommand {
         run: Box<ShapedRun>,
         outlines: Box<BTreeMap<u32, GlyphOutline>>,
         color: Color,
+        #[serde(default, skip_serializing_if = "TextPosition::is_default")]
+        position: TextPosition,
     },
     Image {
         entity: EntityId,
@@ -75,6 +95,32 @@ pub enum DrawCommand {
         sampling: ImageSampling,
         opacity: f32,
     },
+}
+
+/// Additional positioning for an individually shaped hard line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextPosition {
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub letter_spacing: f64,
+    pub clip: Option<Rect>,
+    pub visible_overflow: bool,
+}
+
+impl TextPosition {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn is_valid(self, scale: f32) -> bool {
+        [self.offset_x, self.offset_y, self.letter_spacing]
+            .into_iter()
+            .all(|value| (value * f64::from(scale)).is_finite())
+            && self
+                .clip
+                .is_none_or(|clip| command_rect_is_valid(clip, scale))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -127,6 +173,7 @@ enum TextFontLowering<'a> {
 
 enum ResolvedTextFace<'a> {
     Pinned,
+    Preview(&'static ResourceFont<'static>),
     Resource(PackagedResourceFont<'a>),
     Skip(Fidelity),
 }
@@ -135,14 +182,25 @@ impl ResolvedTextFace<'_> {
     fn shape_hard_lines(&self, request: &ShapeRequest<'_>) -> Result<Vec<ShapedRun>, TextError> {
         match self {
             Self::Pinned => shape_hard_lines(request),
+            Self::Preview(font) => font.shape_hard_lines(request),
             Self::Resource(font) => font.shape_hard_lines(request),
             Self::Skip(_) => Ok(Vec::new()),
+        }
+    }
+
+    fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedRun, TextError> {
+        match self {
+            Self::Pinned => shape(request),
+            Self::Preview(font) => font.shape(request),
+            Self::Resource(font) => font.shape(request),
+            Self::Skip(_) => unreachable!("unavailable fonts are checked before shaping"),
         }
     }
 
     fn outline_glyph(&self, glyph_id: u32) -> Result<GlyphOutline, TextError> {
         match self {
             Self::Pinned => outline_glyph(glyph_id),
+            Self::Preview(font) => font.outline_glyph(glyph_id),
             Self::Resource(font) => font.outline_glyph(glyph_id),
             Self::Skip(_) => Err(TextError::GlyphOutlineUnavailable { glyph_id }),
         }
@@ -246,6 +304,8 @@ pub enum RenderError {
         limit: usize,
         observed: usize,
     },
+    #[error("visual layer budget exceeded for entity {entity}: limit {limit} bytes")]
+    LayerResourceLimit { entity: EntityId, limit: usize },
     #[error("PNG encoding failed: {0}")]
     Png(String),
 }
@@ -294,6 +354,10 @@ pub fn build_scene_with_resources<'a>(
     context: &EvaluationContext,
     resolve: impl Fn(&ResourceDigest) -> Option<&'a [u8]>,
 ) -> Result<RenderScene, RenderError> {
+    enum Paint {
+        Entity(EntityId),
+        EndVisual(EntityId),
+    }
     let mut scene = RenderScene {
         commands: Vec::with_capacity(document.entities.len()),
         fidelity: Vec::with_capacity(document.entities.len()),
@@ -322,101 +386,144 @@ pub fn build_scene_with_resources<'a>(
             },
         });
     }
-    let suppressed = report_unrendered_visual(document, &mut scene);
-    for (id, entity) in &document.entities {
-        let Some(rect) = layout.boxes.get(id).copied() else {
+    let mut pending: Vec<_> = document
+        .roots
+        .iter()
+        .rev()
+        .copied()
+        .map(Paint::Entity)
+        .collect();
+    let mut visited = BTreeSet::new();
+    while let Some(paint) = pending.pop() {
+        let id = match paint {
+            Paint::Entity(id) => id,
+            Paint::EndVisual(entity) => {
+                scene.commands.push(DrawCommand::EndVisual { entity });
+                continue;
+            }
+        };
+        let (Some(entity), Some(&rect)) = (document.entities.get(&id), layout.boxes.get(&id))
+        else {
             continue;
         };
-        if suppressed.contains(id) {
+        if !visited.insert(id) || !entity.authored.visual.visible {
             continue;
         }
-        for namespace in entity.extensions.0.keys() {
+        let mut visual = *entity.authored.visual;
+        visual.clip_content &= entity
+            .children
+            .iter()
+            .any(|child| layout.boxes.contains_key(child));
+        if matches!(
+            entity.kind,
+            EntityKind::Unknown(_) | EntityKind::Shape(ShapeKind::Path)
+        ) && (visual.clip_content || visual.stroke.is_some())
+        {
             scene.fidelity.push(RenderFidelity {
-                entity: Some(*id),
-                pointer: format!("/entities/{id}/extensions/{namespace}"),
-                status: Fidelity::PreservedUnrenderable {
-                    namespace: namespace.clone(),
+                entity: Some(id),
+                pointer: format!("/entities/{id}/authored/visual"),
+                status: Fidelity::Unsupported {
+                    reason: "authored shape is unavailable for clipping or stroking".to_owned(),
                 },
             });
+            continue;
         }
-        if matches!(entity.kind, EntityKind::Image) {
-            lower_image(
-                &mut scene,
-                document,
-                *id,
+        let has_visual = !visual.is_default();
+        if has_visual {
+            scene.commands.push(DrawCommand::BeginVisual {
+                entity: id,
                 rect,
-                entity.authored.image.as_ref(),
-                &resolve,
-                &mut image_cache,
-            )?;
-        } else {
-            let materialized = matches!(
-                entity.kind,
-                EntityKind::Instance { component }
-                    if document
-                        .entities
-                        .get(&component)
-                        .is_some_and(|definition| definition.authored.component.is_some())
-            );
-            lower_entity_visual(
-                &mut scene,
-                *id,
-                &entity.kind,
-                rect,
-                entity.authored.fill,
-                materialized,
-            );
+                visual: Box::new(visual),
+                ellipse: matches!(entity.kind, EntityKind::Shape(ShapeKind::Ellipse)),
+            });
+            pending.push(Paint::EndVisual(id));
         }
-        if let Some(text) = &entity.authored.text {
-            lower_text(&mut scene, document, *id, rect, text, context, &resolve)?;
+        pending.extend(entity.children.iter().rev().copied().map(Paint::Entity));
+        lower_entity(
+            &mut scene,
+            document,
+            entity,
+            rect,
+            context,
+            &resolve,
+            &mut image_cache,
+        )?;
+        if visual.clip_content {
+            scene
+                .commands
+                .push(DrawCommand::ClipChildren { entity: id });
         }
     }
     Ok(scene)
 }
 
-/// Visual properties (RFC 0016) other than visibility are not rendered by
-/// CPU profile 0 yet. Each non-default property is reported unsupported at
-/// its pointer and the entity's subtree emits nothing, so no output pretends
-/// the property is absent. Hidden subtrees have no layout box and emit
-/// nothing exactly.
-fn report_unrendered_visual(document: &Document, scene: &mut RenderScene) -> BTreeSet<EntityId> {
-    let mut suppressed = BTreeSet::new();
-    for (id, entity) in &document.entities {
-        let visual = &entity.authored.visual;
-        let properties = [
-            ("opacity", visual.opacity.to_bits() != 1.0_f64.to_bits()),
-            ("rotation", visual.rotation != 0.0),
-            ("corner_radius", !visual.corner_radius.is_zero()),
-            ("stroke", visual.stroke.is_some()),
-            ("clip_content", visual.clip_content),
-        ];
-        let mut unrendered = false;
-        for (property, present) in properties {
-            if present {
-                unrendered = true;
-                scene.fidelity.push(RenderFidelity {
-                    entity: Some(*id),
-                    pointer: format!("/entities/{id}/authored/visual/{property}"),
-                    status: Fidelity::Unsupported {
-                        reason: format!(
-                            "CPU profile 0 does not render visual {property} (RFC 0016)"
-                        ),
-                    },
-                });
-            }
-        }
-        if unrendered {
-            let mut pending = vec![*id];
-            while let Some(next) = pending.pop() {
-                if suppressed.insert(next)
-                    && let Some(item) = document.entities.get(&next)
-                {
-                    pending.extend(item.children.iter().copied());
-                }
-            }
-        }
+fn lower_entity<'a>(
+    scene: &mut RenderScene,
+    document: &Document,
+    entity: &Entity,
+    rect: Rect,
+    context: &EvaluationContext,
+    resolve: &impl Fn(&ResourceDigest) -> Option<&'a [u8]>,
+    image_cache: &mut ImageSurfaceCache,
+) -> Result<(), RenderError> {
+    let id = entity.id;
+    if matches!(entity.kind, EntityKind::Shape(ShapeKind::Ellipse))
+        && rect.width.to_bits() != rect.height.to_bits()
+        && entity
+            .authored
+            .visual
+            .stroke
+            .is_some_and(|stroke| stroke.width > 0.0)
+    {
+        scene.fidelity.push(RenderFidelity {
+            entity: Some(id),
+            pointer: format!("/entities/{id}/authored/visual/stroke"),
+            status: Fidelity::Approximated {
+                reason: "CPU preview uses concentric contours for an elliptical stroke".to_owned(),
+            },
+        });
     }
-    suppressed
+    for namespace in entity.extensions.0.keys() {
+        scene.fidelity.push(RenderFidelity {
+            entity: Some(id),
+            pointer: format!("/entities/{id}/extensions/{namespace}"),
+            status: Fidelity::PreservedUnrenderable {
+                namespace: namespace.clone(),
+            },
+        });
+    }
+    if matches!(entity.kind, EntityKind::Image) {
+        lower_image(
+            scene,
+            document,
+            id,
+            rect,
+            entity.authored.image.as_ref(),
+            resolve,
+            image_cache,
+        )?;
+    } else {
+        let materialized = matches!(
+            entity.kind,
+            EntityKind::Instance { component }
+                if document
+                    .entities
+                    .get(&component)
+                    .is_some_and(|definition| definition.authored.component.is_some())
+        );
+        lower_entity_visual(
+            scene,
+            id,
+            &entity.kind,
+            rect,
+            entity.authored.fill,
+            materialized,
+        );
+    }
+    if let Some(text) = &entity.authored.text {
+        lower_text(scene, document, id, rect, text, context, resolve)?;
+    }
+    Ok(())
 }
 
 fn lower_entity_visual(
@@ -651,9 +758,6 @@ fn lower_text<'a>(
     context: &EvaluationContext,
     resolve: &impl Fn(&ResourceDigest) -> Option<&'a [u8]>,
 ) -> Result<(), RenderError> {
-    if report_unrendered_text_style(scene, id, text) {
-        return Ok(());
-    }
     let (font_sha256, font_asset, status) = match select_text_font(document, text, context, id)? {
         TextFontLowering::Render {
             sha256,
@@ -680,11 +784,29 @@ fn lower_text<'a>(
         text_fidelity(scene, id, fidelity);
         return Ok(());
     }
-    let runs = face
-        .shape_hard_lines(&request)
-        .map_err(|source| RenderError::Text { entity: id, source })?;
+    let spacing = text.style.letter_spacing.resolve(text.size);
+    let runs = if text.style.wrap == TextWrap::Word {
+        shape_wrapped_lines(&request, rect.width, spacing, |line| face.shape(line))
+    } else {
+        face.shape_hard_lines(&request)
+    }
+    .map_err(|source| RenderError::Text { entity: id, source })?;
     text_fidelity(scene, id, status);
+    record_missing_preview_glyphs(scene, id, font_sha256, &runs);
+    let line_height = nuif_core::resolve_line_height(text, text.size * 1.2);
+    let line_count = f64::from(u32::try_from(runs.len()).unwrap_or(u32::MAX));
+    let vertical_space = rect.height - line_height * line_count;
+    let offset_y = match text.style.vertical_align {
+        TextVerticalAlign::Top => 0.0,
+        TextVerticalAlign::Middle => vertical_space * 0.5,
+        TextVerticalAlign::Bottom => vertical_space,
+    };
+    let leading = match text.style.leading {
+        LeadingModel::AscentTop => 0.0,
+        LeadingModel::HalfLeading => (line_height - text.size * 1.2) * 0.5,
+    };
     for (line_index, run) in runs.into_iter().enumerate() {
+        let position = text_position(text, rect, &run, spacing, offset_y + leading);
         let mut outlines = BTreeMap::new();
         for glyph in &run.glyphs {
             if let std::collections::btree_map::Entry::Vacant(entry) =
@@ -696,7 +818,6 @@ fn lower_text<'a>(
                 entry.insert(outline);
             }
         }
-        let line_height = nuif_core::resolve_line_height(text, text.size * 1.2);
         let line_offset = u32::try_from(line_index).map_or(f64::MAX, f64::from) * line_height;
         let line_y = rect.y + line_offset;
         let remaining_height = (rect.y + rect.height - line_y).max(0.0);
@@ -711,51 +832,69 @@ fn lower_text<'a>(
             run: Box::new(run),
             outlines: Box::new(outlines),
             color: Color::from(text.style.color.unwrap_or_else(nuif_core::black)),
+            position,
         });
     }
     Ok(())
 }
 
-/// RFC 0017 style properties that CPU profile 0 does not render yet are
-/// reported unsupported, and the text emits nothing rather than a drawing that
-/// ignores them. Returns whether the text was skipped.
-fn report_unrendered_text_style(
+fn record_missing_preview_glyphs(
     scene: &mut RenderScene,
     id: EntityId,
-    text: &nuif_core::TextContent,
-) -> bool {
-    use nuif_core::{LeadingModel, TextAlign, TextLength, TextOverflow, TextVerticalAlign};
-    let style = &text.style;
-    let properties = [
-        ("leading", style.leading != LeadingModel::AscentTop),
-        (
-            "letter_spacing",
-            !matches!(style.letter_spacing, TextLength::Px(zero) if zero == 0.0),
-        ),
-        (
-            "align",
-            !matches!(style.align, TextAlign::Start | TextAlign::Left),
-        ),
-        (
-            "vertical_align",
-            style.vertical_align != TextVerticalAlign::Top,
-        ),
-        ("overflow", style.overflow != TextOverflow::Clip),
-    ];
-    let mut skipped = false;
-    for (property, present) in properties {
-        if present {
-            skipped = true;
-            scene.fidelity.push(RenderFidelity {
-                entity: Some(id),
-                pointer: format!("/entities/{id}/authored/text/style/{property}"),
-                status: Fidelity::Unsupported {
-                    reason: format!("CPU profile 0 does not render text {property} (RFC 0017)"),
-                },
-            });
-        }
+    sha256: &str,
+    runs: &[ShapedRun],
+) {
+    if sha256 == PREVIEW_FONT_SHA256
+        && runs
+            .iter()
+            .any(|run| run.glyphs.iter().any(|glyph| glyph.glyph_id == 0))
+    {
+        scene.fidelity.push(RenderFidelity {
+            entity: Some(id),
+            pointer: format!("/entities/{id}/authored/text/font"),
+            status: Fidelity::Unsupported {
+                reason: "the bundled preview face is missing one or more glyphs".to_owned(),
+            },
+        });
     }
-    skipped
+}
+
+fn text_position(
+    text: &nuif_core::TextContent,
+    rect: Rect,
+    run: &ShapedRun,
+    spacing: f64,
+    offset_y: f64,
+) -> TextPosition {
+    let width = text_advance(run, spacing, 1.0);
+    let remaining = rect.width - width;
+    let rtl = run.direction == TextDirection::RightToLeft;
+    let anchor = match text.style.align {
+        TextAlign::Right => remaining,
+        TextAlign::Center => remaining * 0.5,
+        TextAlign::Start if rtl => remaining,
+        TextAlign::End if !rtl => remaining,
+        TextAlign::Left | TextAlign::Start | TextAlign::End => 0.0,
+    };
+    let offset_x = if rtl { anchor - remaining } else { anchor };
+    let visible_overflow = text.style.overflow == TextOverflow::Visible;
+    TextPosition {
+        offset_x,
+        offset_y,
+        letter_spacing: spacing,
+        clip: (!visible_overflow && offset_y != 0.0).then_some(rect),
+        visible_overflow,
+    }
+}
+
+fn text_advance(run: &ShapedRun, spacing: f64, scale: f64) -> f64 {
+    let advance = run
+        .glyphs
+        .iter()
+        .map(|glyph| f64::from(glyph.x_advance))
+        .sum::<f64>();
+    let count = f64::from(u32::try_from(run.glyphs.len()).unwrap_or(u32::MAX));
+    (advance * (run.font_size * scale / f64::from(run.units_per_em))) + spacing * scale * count
 }
 
 fn resolve_text_face<'a>(
@@ -767,6 +906,11 @@ fn resolve_text_face<'a>(
 ) -> Result<ResolvedTextFace<'a>, RenderError> {
     if sha256 == PINNED_FONT_SHA256 {
         return Ok(ResolvedTextFace::Pinned);
+    }
+    if sha256 == PREVIEW_FONT_SHA256 && asset_id.is_none() {
+        return preview_font()
+            .map(ResolvedTextFace::Preview)
+            .map_err(|source| RenderError::Text { entity, source });
     }
     let Some(asset_id) = asset_id else {
         return Err(RenderError::Text {
@@ -884,9 +1028,15 @@ fn select_text_font<'a>(
         TextFontBinding::Unavailable { .. } => TextFontLowering::Skip(Fidelity::Unsupported {
             reason: "font resource is intentionally unavailable".to_owned(),
         }),
-        TextFontBinding::LinkedFace { face, .. } => TextFontLowering::Skip(Fidelity::Unsupported {
-            reason: format!("name-only font {face} has no bound glyph bytes (RFC 0017)"),
-        }),
+        TextFontBinding::LinkedFace { face, .. } => TextFontLowering::Render {
+            sha256: PREVIEW_FONT_SHA256,
+            asset: None,
+            fidelity: Fidelity::Approximated {
+                reason: format!(
+                    "name-only font {face} was rendered with the bundled Noto Sans preview face ({PREVIEW_FONT_SHA256})"
+                ),
+            },
+        },
         TextFontBinding::Invalid { reason, .. } => {
             return Err(RenderError::InvalidFontBinding { entity: id, reason });
         }
@@ -931,61 +1081,112 @@ pub fn render_cpu(scene: &RenderScene, target: RenderTarget) -> Result<RasterIma
         height: target.height,
         rgba: vec![255; usize::try_from(pixels * 4).map_err(|_| RenderError::InvalidTarget)?],
     };
+    let scale = f64::from(target.scale_factor);
+    let mut layers = Layers::new(scale);
     for command in &scene.commands {
-        match command {
-            DrawCommand::Rect { rect, fill, .. } => fill_rect(
-                &mut image,
-                scale_rect(*rect, f64::from(target.scale_factor)),
-                *fill,
-            ),
-            DrawCommand::Ellipse { rect, fill, .. } => fill_ellipse(
-                &mut image,
-                scale_rect(*rect, f64::from(target.scale_factor)),
-                *fill,
-            ),
-            DrawCommand::Text {
-                rect,
-                run,
-                outlines,
-                color,
-                ..
-            } => draw_shaped_text_outlines(
-                &mut image,
-                scale_rect(*rect, f64::from(target.scale_factor)),
-                run,
-                outlines,
-                f64::from(target.scale_factor),
-                *color,
-            ),
-            DrawCommand::Image {
-                entity,
-                rect,
-                surface,
-                fit,
-                crop,
-                transform,
-                sampling,
-                opacity,
-                ..
-            } => {
-                let Some(surface) = scene.image_surfaces.get(surface) else {
-                    return Err(RenderError::InvalidScene { entity: *entity });
-                };
-                draw_image(
-                    &mut image,
-                    scale_rect(*rect, f64::from(target.scale_factor)),
-                    &surface.image,
-                    *fit,
-                    *crop,
-                    *transform,
-                    *sampling,
-                    *opacity,
-                    f64::from(target.scale_factor),
+        if layers.apply(&mut image, command)? {
+            continue;
+        }
+        paint_command(scene, &mut image, &mut layers, scale, command)?;
+    }
+    layers.finish()?;
+    Ok(image)
+}
+
+fn paint_command(
+    scene: &RenderScene,
+    image: &mut RasterImage,
+    layers: &mut Layers,
+    scale: f64,
+    command: &DrawCommand,
+) -> Result<(), RenderError> {
+    let rotation = layers.rotation();
+    let paint_shape = match command {
+        DrawCommand::Image { entity, .. } | DrawCommand::Rect { entity, .. } => {
+            layers.box_shape(*entity)
+        }
+        _ => None,
+    };
+    let destination = layers.target(image);
+    match command {
+        DrawCommand::Rect { rect, fill, .. } => {
+            let rect = scale_rect(*rect, scale);
+            if let Some(shape) = paint_shape {
+                shape.paint(None, rotation, destination, *fill);
+            } else if rotation.is_identity() {
+                fill_rect(destination, rect, *fill);
+            } else {
+                Shape::new(rect, CornerRadii::default(), false).paint(
+                    None,
+                    rotation,
+                    destination,
+                    *fill,
                 );
             }
         }
+        DrawCommand::Ellipse { rect, fill, .. } => {
+            let rect = scale_rect(*rect, scale);
+            if rotation.is_identity() {
+                fill_ellipse(destination, rect, *fill);
+            } else {
+                Shape::new(rect, CornerRadii::default(), true).paint(
+                    None,
+                    rotation,
+                    destination,
+                    *fill,
+                );
+            }
+        }
+        DrawCommand::Text {
+            rect,
+            run,
+            outlines,
+            color,
+            position,
+            ..
+        } => draw_shaped_text_outlines(
+            destination,
+            scale_rect(*rect, scale),
+            run,
+            outlines,
+            scale,
+            *color,
+            rotation,
+            *position,
+        ),
+        DrawCommand::Image {
+            entity,
+            rect,
+            surface,
+            fit,
+            crop,
+            transform,
+            sampling,
+            opacity,
+            ..
+        } => {
+            let Some(surface) = scene.image_surfaces.get(surface) else {
+                return Err(RenderError::InvalidScene { entity: *entity });
+            };
+            draw_image(
+                destination,
+                scale_rect(*rect, scale),
+                &surface.image,
+                *fit,
+                *crop,
+                *transform,
+                *sampling,
+                *opacity,
+                scale,
+                rotation,
+                paint_shape,
+            );
+        }
+        DrawCommand::BeginVisual { .. }
+        | DrawCommand::ClipChildren { .. }
+        | DrawCommand::EndVisual { .. } => unreachable!("layer commands handled above"),
     }
-    Ok(image)
+    Ok(())
 }
 
 fn draw_command_is_valid(
@@ -994,6 +1195,13 @@ fn draw_command_is_valid(
     scale_factor: f32,
 ) -> (EntityId, bool) {
     match command {
+        DrawCommand::BeginVisual {
+            entity,
+            rect,
+            visual,
+            ..
+        } => (*entity, visual::is_valid(*rect, **visual, scale_factor)),
+        DrawCommand::ClipChildren { entity } | DrawCommand::EndVisual { entity } => (*entity, true),
         DrawCommand::Rect { entity, rect, fill } | DrawCommand::Ellipse { entity, rect, fill } => (
             *entity,
             command_rect_is_valid(*rect, scale_factor) && color_is_finite(*fill),
@@ -1004,9 +1212,11 @@ fn draw_command_is_valid(
             color,
             run,
             outlines,
+            position,
         } => (
             *entity,
             command_rect_is_valid(*rect, scale_factor)
+                && position.is_valid(scale_factor)
                 && color_is_finite(*color)
                 && shaped_run_is_valid(run, outlines, f64::from(scale_factor)),
         ),
@@ -1118,6 +1328,8 @@ fn draw_image(
     sampling: ImageSampling,
     opacity: f32,
     target_scale: f64,
+    rotation: Rotation,
+    shape: Option<Shape>,
 ) {
     if destination_rect.width == 0.0 || destination_rect.height == 0.0 || opacity == 0.0 {
         return;
@@ -1147,42 +1359,43 @@ fn draw_image(
     let Some(inverse) = inverse_image_transform(transform) else {
         return;
     };
-    let transformed_bounds = transformed_image_bounds(draw, transform);
-    let x0 = floor_coordinate(
-        transformed_bounds.x.max(destination_rect.x),
-        destination.width,
-    );
-    let y0 = floor_coordinate(
-        transformed_bounds.y.max(destination_rect.y),
-        destination.height,
-    );
-    let x1 = ceil_coordinate(
-        (transformed_bounds.x + transformed_bounds.width)
-            .min(destination_rect.x + destination_rect.width),
-        destination.width,
-    );
-    let y1 = ceil_coordinate(
-        (transformed_bounds.y + transformed_bounds.height)
-            .min(destination_rect.y + destination_rect.height),
-        destination.height,
-    );
+    let paint = transformed_image_bounds(draw, transform);
+    let x = paint.x.max(destination_rect.x);
+    let y = paint.y.max(destination_rect.y);
+    let bounds = Rect {
+        x,
+        y,
+        width: (paint.x + paint.width).min(destination_rect.x + destination_rect.width) - x,
+        height: (paint.y + paint.height).min(destination_rect.y + destination_rect.height) - y,
+    };
+    if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        return;
+    }
     let opacity = channel(opacity);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let paint_u = (f64::from(x) + 0.5 - draw.x) / draw.width;
-            let paint_v = (f64::from(y) + 0.5 - draw.y) / draw.height;
-            let (u, v) = transform_point(inverse, paint_u, paint_v);
-            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-                continue;
-            }
-            let mut pixel = match sampling {
-                ImageSampling::Nearest => sample_image_nearest(source, crop, u, v),
-                ImageSampling::Linear => sample_image_linear(source, crop, u, v),
-            };
-            pixel[3] = u8::try_from((u16::from(pixel[3]) * u16::from(opacity) + 127) / 255)
-                .expect("product of two u8 alpha values remains in the u8 domain");
-            blend_pixel(destination, x, y, pixel);
+    for (x, y) in visual::pixels_in(destination, rotation.bounds(bounds)) {
+        let (local_x, local_y) = rotation.unrotate(f64::from(x) + 0.5, f64::from(y) + 0.5);
+        // Legacy unrotated image paints include the boundary pixel of a fractional box.
+        if !rotation.is_identity()
+            && (!(destination_rect.x..destination_rect.x + destination_rect.width)
+                .contains(&local_x)
+                || !(destination_rect.y..destination_rect.y + destination_rect.height)
+                    .contains(&local_y))
+        {
+            continue;
         }
+        let paint_u = (local_x - draw.x) / draw.width;
+        let paint_v = (local_y - draw.y) / draw.height;
+        let (u, v) = transform_point(inverse, paint_u, paint_v);
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            continue;
+        }
+        let mut pixel = match sampling {
+            ImageSampling::Nearest => sample_image_nearest(source, crop, u, v),
+            ImageSampling::Linear => sample_image_linear(source, crop, u, v),
+        };
+        let coverage = shape.map_or(255, |shape| shape.coverage(None, rotation, x, y));
+        pixel[3] = visual::multiply_alpha(pixel[3], visual::multiply_alpha(opacity, coverage));
+        blend_pixel(destination, x, y, pixel);
     }
 }
 
@@ -1405,6 +1618,10 @@ fn ellipse_coordinate(value: f64) -> f32 {
     value as f32
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "text raster inputs stay explicit at the command boundary"
+)]
 fn draw_shaped_text_outlines(
     image: &mut RasterImage,
     rect: Rect,
@@ -1412,47 +1629,71 @@ fn draw_shaped_text_outlines(
     outlines: &BTreeMap<u32, GlyphOutline>,
     target_scale: f64,
     color: Color,
+    rotation: Rotation,
+    position: TextPosition,
 ) {
-    let base_x = floor_coordinate(rect.x, image.width);
-    let base_y = floor_coordinate(rect.y, image.height);
-    let x1 = ceil_coordinate(rect.x + rect.width, image.width);
-    let y1 = ceil_coordinate(rect.y + rect.height, image.height);
-    let mask_width = x1.saturating_sub(base_x);
-    let mask_height = y1.saturating_sub(base_y);
-    if mask_width == 0 || mask_height == 0 {
-        return;
-    }
+    let clip = (!position.visible_overflow).then(|| {
+        position
+            .clip
+            .map_or(rect, |clip| scale_rect(clip, target_scale))
+    });
+    // Use the legacy pixel-relative origin for an untransformed line.
+    let bounds = clip.map(|clip| rotation.bounds(clip));
+    let base_x = bounds.map_or(0, |bounds| floor_coordinate(bounds.x, image.width));
+    let base_y = bounds.map_or(0, |bounds| floor_coordinate(bounds.y, image.height));
     let font_unit_scale = run.font_size * target_scale / f64::from(run.units_per_em);
-    let baseline =
-        rect.y - f64::from(base_y) + f64::from(run.ascender_font_units) * font_unit_scale;
-    let run_width = run
-        .glyphs
-        .iter()
-        .map(|glyph| f64::from(glyph.x_advance))
-        .sum::<f64>()
-        * font_unit_scale;
+    let baseline = rect.y
+        + f64::from(run.ascender_font_units) * font_unit_scale
+        + position.offset_y * target_scale;
     let mut pen_x = match run.direction {
         TextDirection::LeftToRight => rect.x,
-        TextDirection::RightToLeft => rect.x + rect.width - run_width,
-    };
+        TextDirection::RightToLeft => {
+            rect.x + rect.width - text_advance(run, position.letter_spacing, target_scale)
+        }
+    } + position.offset_x * target_scale;
     let mut commands = Vec::new();
     for glyph in &run.glyphs {
         let Some(outline) = outlines.get(&glyph.glyph_id) else {
             continue;
         };
-        let origin_x = pen_x - f64::from(base_x) + f64::from(glyph.x_offset) * font_unit_scale;
+        let origin_x = pen_x + f64::from(glyph.x_offset) * font_unit_scale;
         let origin_y = baseline - f64::from(glyph.y_offset) * font_unit_scale;
-        for command in &outline.commands {
-            commands.push(to_zeno_command(
-                *command,
-                origin_x,
-                origin_y,
-                font_unit_scale,
-            ));
-        }
-        pen_x += f64::from(glyph.x_advance) * font_unit_scale;
+        let point = |point: OutlinePoint| {
+            let denominator = f64::from(OUTLINE_COORDINATE_DENOMINATOR);
+            let (x, y) = rotation.point(
+                origin_x + f64::from(point.x) / denominator * font_unit_scale,
+                origin_y - f64::from(point.y) / denominator * font_unit_scale,
+            );
+            ZenoPoint::new(
+                ellipse_coordinate(x - f64::from(base_x)),
+                ellipse_coordinate(y - f64::from(base_y)),
+            )
+        };
+        commands.extend(
+            outline
+                .commands
+                .iter()
+                .map(|command| to_zeno_command(*command, point)),
+        );
+        pen_x +=
+            f64::from(glyph.x_advance) * font_unit_scale + position.letter_spacing * target_scale;
     }
     if commands.is_empty() {
+        return;
+    }
+    let (base_x, base_y, x1, y1) = if let Some(bounds) = bounds {
+        (
+            base_x,
+            base_y,
+            ceil_coordinate(bounds.x + bounds.width, image.width),
+            ceil_coordinate(bounds.y + bounds.height, image.height),
+        )
+    } else {
+        position_text_mask(image, &mut commands)
+    };
+    let mask_width = x1.saturating_sub(base_x);
+    let mask_height = y1.saturating_sub(base_y);
+    if mask_width == 0 || mask_height == 0 {
         return;
     }
     let mask_len = usize::try_from(u64::from(mask_width) * u64::from(mask_height))
@@ -1463,6 +1704,15 @@ fn draw_shaped_text_outlines(
         .format(Format::Alpha)
         .size(mask_width, mask_height)
         .render_into(&mut coverage, None);
+    if let Some(clip) = clip.filter(|_| !rotation.is_identity()) {
+        clip_text_mask(
+            &mut coverage,
+            mask_width,
+            (base_x, base_y),
+            Shape::new(clip, CornerRadii::default(), false),
+            rotation,
+        );
+    }
     blend_mask(
         image,
         base_x,
@@ -1472,6 +1722,48 @@ fn draw_shaped_text_outlines(
         &coverage,
         color,
     );
+}
+
+fn position_text_mask(image: &RasterImage, commands: &mut [ZenoCommand]) -> (u32, u32, u32, u32) {
+    let bounds = zeno::bounds(&*commands, Fill::NonZero, None);
+    let x = floor_coordinate(f64::from(bounds.min.x), image.width);
+    let y = floor_coordinate(f64::from(bounds.min.y), image.height);
+    let shift = zeno::Transform::translation(
+        -ellipse_coordinate(f64::from(x)),
+        -ellipse_coordinate(f64::from(y)),
+    );
+    for command in commands {
+        *command = command.transform(&shift);
+    }
+    (
+        x,
+        y,
+        ceil_coordinate(f64::from(bounds.max.x), image.width),
+        ceil_coordinate(f64::from(bounds.max.y), image.height),
+    )
+}
+
+fn clip_text_mask(
+    coverage: &mut [u8],
+    width: u32,
+    origin: (u32, u32),
+    shape: Shape,
+    rotation: Rotation,
+) {
+    for (index, alpha) in coverage.iter_mut().enumerate() {
+        if *alpha != 0 {
+            let index = u32::try_from(index).expect("mask area is bounded by the target");
+            *alpha = visual::multiply_alpha(
+                *alpha,
+                shape.coverage(
+                    None,
+                    rotation,
+                    origin.0 + index % width,
+                    origin.1 + index / width,
+                ),
+            );
+        }
+    }
 }
 
 fn blend_mask(
@@ -1506,44 +1798,19 @@ fn blend_mask(
 
 fn to_zeno_command(
     command: OutlineCommand,
-    origin_x: f64,
-    origin_y: f64,
-    scale: f64,
+    point: impl Fn(OutlinePoint) -> ZenoPoint,
 ) -> ZenoCommand {
     match command {
-        OutlineCommand::MoveTo { to } => {
-            ZenoCommand::MoveTo(to_zeno_point(to, origin_x, origin_y, scale))
-        }
-        OutlineCommand::LineTo { to } => {
-            ZenoCommand::LineTo(to_zeno_point(to, origin_x, origin_y, scale))
-        }
-        OutlineCommand::QuadTo { control, to } => ZenoCommand::QuadTo(
-            to_zeno_point(control, origin_x, origin_y, scale),
-            to_zeno_point(to, origin_x, origin_y, scale),
-        ),
+        OutlineCommand::MoveTo { to } => ZenoCommand::MoveTo(point(to)),
+        OutlineCommand::LineTo { to } => ZenoCommand::LineTo(point(to)),
+        OutlineCommand::QuadTo { control, to } => ZenoCommand::QuadTo(point(control), point(to)),
         OutlineCommand::CurveTo {
             control_0,
             control_1,
             to,
-        } => ZenoCommand::CurveTo(
-            to_zeno_point(control_0, origin_x, origin_y, scale),
-            to_zeno_point(control_1, origin_x, origin_y, scale),
-            to_zeno_point(to, origin_x, origin_y, scale),
-        ),
+        } => ZenoCommand::CurveTo(point(control_0), point(control_1), point(to)),
         OutlineCommand::Close => ZenoCommand::Close,
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "validated target and font geometry are finite and bounded before this f32 raster boundary"
-)]
-fn to_zeno_point(point: OutlinePoint, origin_x: f64, origin_y: f64, scale: f64) -> ZenoPoint {
-    let denominator = f64::from(OUTLINE_COORDINATE_DENOMINATOR);
-    ZenoPoint::new(
-        (origin_x + f64::from(point.x) / denominator * scale) as f32,
-        (origin_y - f64::from(point.y) / denominator * scale) as f32,
-    )
 }
 
 #[expect(
@@ -1576,14 +1843,21 @@ fn ceil_coordinate(value: f64, limit: u32) -> u32 {
 fn blend_pixel(image: &mut RasterImage, x: u32, y: u32, source: [u8; 4]) {
     let index = (y as usize * image.width as usize + x as usize) * 4;
     let alpha = u32::from(source[3]);
-    let inverse = 255 - alpha;
+    let destination_alpha = u32::from(image.rgba[index + 3]);
+    let weight = destination_alpha * (255 - alpha);
+    let total = alpha * 255 + weight;
+    if alpha == 0 {
+        return;
+    }
     for (offset, source_channel) in source[..3].iter().enumerate() {
         let destination = u32::from(image.rgba[index + offset]);
-        image.rgba[index + offset] =
-            u8::try_from((u32::from(*source_channel) * alpha + destination * inverse + 127) / 255)
-                .expect("alpha blend of two u8 channels remains in the u8 domain");
+        image.rgba[index + offset] = u8::try_from(
+            (u32::from(*source_channel) * alpha * 255 + destination * weight + total / 2) / total,
+        )
+        .expect("alpha blend of two u8 channels remains in the u8 domain");
     }
-    image.rgba[index + 3] = 255;
+    image.rgba[index + 3] =
+        u8::try_from((total + 127) / 255).expect("composited alpha remains in range");
 }
 
 #[cfg(test)]
@@ -1830,7 +2104,10 @@ mod tests {
                 DrawCommand::Text { rect, run, .. } => Some((*rect, run.text.as_str())),
                 DrawCommand::Rect { .. }
                 | DrawCommand::Ellipse { .. }
-                | DrawCommand::Image { .. } => None,
+                | DrawCommand::Image { .. }
+                | DrawCommand::BeginVisual { .. }
+                | DrawCommand::ClipChildren { .. }
+                | DrawCommand::EndVisual { .. } => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(text_commands.len(), 2);
@@ -2279,6 +2556,7 @@ mod tests {
                 },
             ),
         ] {
+            document.roots.push(entity.id);
             document.entities.insert(entity.id, entity);
         }
         let layout = LayoutSnapshot {
