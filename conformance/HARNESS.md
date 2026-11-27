@@ -158,7 +158,7 @@ On a real `nuif trial` failure with a report path, the same machinery emits
 `<report-path>.reproduction/` using the recorded failure code, viewport and
 snapshot decision.
 
-The standalone `fuzz/` workspace pins nightly 2026-08-28, cargo-fuzz 0.13.2
+The standalone `fuzz/` workspace pins nightly 2026-10-14, cargo-fuzz 0.13.2
 and libfuzzer-sys 0.4.13 without adding sanitizer dependencies to release
 packages. `cargo xtask fuzz-smoke` regenerates target-specific valid seeds from
 production fixtures, then runs raw codec, package/archive, resource-decoder,

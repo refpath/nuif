@@ -7,8 +7,8 @@ pinned because libFuzzer instrumentation requires nightly Rust.
 Generate valid seed inputs and run the bounded smoke campaign:
 
 ```sh
-rustup toolchain install nightly-2026-08-28 --profile minimal --component rust-src
-cargo +nightly-2026-08-28 install cargo-fuzz --version 0.13.2 --locked
+rustup toolchain install nightly-2026-10-14 --profile minimal --component rust-src
+cargo +nightly-2026-10-14 install cargo-fuzz --version 0.13.2 --locked
 cargo xtask fuzz-smoke
 ```
 
@@ -27,7 +27,7 @@ cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
 For a longer local campaign:
 
 ```sh
-cargo +nightly-2026-08-28 fuzz run codec_roundtrip \
+cargo +nightly-2026-10-14 fuzz run codec_roundtrip \
   target/fuzz-corpus/codec_roundtrip -- \
   -max_len=1048576 -timeout=10 -rss_limit_mb=2048 -use_value_profile=1
 ```
