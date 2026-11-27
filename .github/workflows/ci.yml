@@ -715,7 +715,22 @@ jobs:
         run: |
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
+      - name: Restore Rust dependency downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/git/db
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: nuif-figcraft-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: nuif-figcraft-cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Fetch locked Rust dependencies
+        env:
+          CARGO_NET_RETRY: "5"
+        run: cargo fetch --locked --target "$(rustc --print host-tuple)"
       - name: Install the pinned figcraft-cli release and run the native trial
+        env:
+          CARGO_NET_OFFLINE: "true"
         run: |
           NUIF_FIGCRAFT_CLI="$(tools/figcraft/install-figcraft-cli.sh)"
           export NUIF_FIGCRAFT_CLI
