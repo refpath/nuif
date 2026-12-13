@@ -1115,9 +1115,71 @@ fn edited_text_bookkeeping_is_ignored() {
 }
 
 #[test]
+fn reported_text_defaults_round_trip_without_unnecessary_writes() {
+    for (name, weight) in [
+        ("Regular", 400),
+        ("Semi Bold Italic", 600),
+        ("Extra-Light", 200),
+        ("650 Italic", 650),
+        ("Black", 900),
+    ] {
+        let mut snapshot = node_fixture();
+        let children = snapshot.roots[0]["children"].as_array_mut().unwrap();
+        let index = children
+            .iter()
+            .position(|node| node["name"] == "Label")
+            .unwrap();
+        children[index]["fontStyle"] = json!(name);
+        let plain = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+        let label = &mut snapshot.roots[0]["children"][index];
+        label["wordBreak"] = json!("normal");
+        label["fontWeight"] = json!(weight);
+        let current = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+        assert_eq!(current.document, plain.document);
+        let identity = plan_nodes(
+            &current.document,
+            &snapshot,
+            &current.correspondence,
+            &HostOptions::default(),
+        )
+        .unwrap();
+        let host = simulate_node_plan(&snapshot, &identity).unwrap();
+        let mut target = current.document;
+        let noop = plan_nodes(
+            &target,
+            &host,
+            &current.correspondence,
+            &HostOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(noop.steps, []);
+        "New".clone_into(&mut label_text(&mut target).content);
+        let edit = plan_nodes(
+            &target,
+            &host,
+            &current.correspondence,
+            &HostOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(edit.steps.len(), 1);
+        assert!(edit.steps[0].params.get("fontWeight").is_none());
+        assert!(edit.steps[0].params.get("wordBreak").is_none());
+        let next = simulate_node_plan(&host, &edit).unwrap();
+        assert_eq!(next.roots[0]["children"][index]["fontWeight"], weight);
+    }
+}
+
+#[test]
 fn text_outside_the_plain_profile_stays_opaque() {
     for (key, value) in [
         ("textAutoResize", json!("truncate")),
+        ("fontWeight", json!(600)),
+        ("fontWeight", json!("400")),
+        ("wordBreak", json!("keepAll")),
+        ("fontVariations", json!({"wght":400})),
+        ("paragraphIndent", json!(12)),
+        ("textAlignVertical", json!("center")),
+        ("features", json!({"liga":false})),
         ("textAlign", json!("justified")),
         ("styledRuns", json!([{"start": 0, "end": 2}])),
         ("lineHeight", json!("0%")),
@@ -1291,7 +1353,85 @@ fn components_and_instances_import_with_independent_expected_values() {
 }
 
 #[test]
-fn without_the_saved_file_bindings_are_reported_approximated() {
+fn inline_component_bindings_match_the_saved_document_and_reject_disagreement() {
+    let (mut snapshot, supplement) = component_fixture();
+    let expected =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let main = snapshot
+        .roots
+        .iter()
+        .position(|node| node["type"] == "COMPONENT")
+        .unwrap();
+    for child in snapshot.roots[main]["children"].as_array_mut().unwrap() {
+        child["propertyReferences"] = json!(supplement.bindings[&child["id"].to_string()]);
+    }
+    let observed = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
+    assert_eq!(observed.document, expected.document);
+    assert_eq!(observed.report, expected.report);
+    snapshot.roots[main]["children"][0]["propertyReferences"] = json!({"characters":"Caption"});
+    let result = import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement));
+    assert!(
+        matches!(result, Err(AdapterError::InvalidSnapshot(reason)) if reason.contains("propertyReferences"))
+    );
+    snapshot.roots[main]["children"][0]["propertyReferences"] = json!({"characters":false});
+    assert!(import_nodes(&snapshot, &NodeCorrespondence::default()).is_err());
+}
+
+#[test]
+fn instances_keep_one_size_pair_and_reset_both_groups() {
+    use nuif_core::{OverrideValue, SizeIntent};
+    let (mut snapshot, supplement) = component_fixture();
+    let plain =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let instance = snapshot
+        .roots
+        .iter()
+        .position(|node| node["type"] == "INSTANCE" && node["y"] == json!(60.0))
+        .unwrap();
+    snapshot.roots[instance]["overrides"] = json!(["resizing"]);
+    let root_only =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    assert_eq!(root_only.document, plain.document);
+    let icon = &mut snapshot.roots[instance]["children"][1];
+    icon["overrides"] = json!(["resizing", "size"]);
+    icon["width"] = json!(14.0);
+    let current =
+        import_nodes_with(&snapshot, &NodeCorrespondence::default(), Some(&supplement)).unwrap();
+    let state = instance_named(&current.document, 60.0)
+        .authored
+        .instance
+        .as_ref()
+        .unwrap();
+    assert_eq!(state.overrides.len(), 2);
+    assert!(
+        state
+            .overrides
+            .iter()
+            .any(|item| item.value == OverrideValue::Width(SizeIntent::Fixed(14.0)))
+    );
+    let reset = plan_nodes_with(
+        &plain.document,
+        &snapshot,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    )
+    .unwrap();
+    let groups: Vec<_> = reset
+        .steps
+        .iter()
+        .filter(|step| step.command == "component.resetOverride")
+        .map(|step| step.params["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(groups, ["size", "resizing"]);
+    let after = simulate_node_plan(&snapshot, &reset).unwrap();
+    let restored =
+        import_nodes_with(&after, &reset.planned_correspondence, Some(&supplement)).unwrap();
+    assert_eq!(restored.document, plain.document);
+}
+
+#[test]
+fn omitted_property_references_without_a_saved_file_are_reported_approximated() {
     let (snapshot, _) = component_fixture();
     let imported = import_nodes(&snapshot, &NodeCorrespondence::default()).unwrap();
     let approximated: BTreeSet<&str> = imported
@@ -2165,6 +2305,17 @@ fn component_definition_changes_are_planned() {
             };
         }
     }
+    let mismatch = plan_nodes_with(
+        &retexted,
+        &host,
+        &current.correspondence,
+        &HostOptions::default(),
+        Some(&supplement),
+    );
+    assert!(
+        matches!(mismatch, Err(AdapterError::UnsupportedDocument(reason)) if reason.contains("new default"))
+    );
+    "Press".clone_into(&mut label_text(&mut retexted).content);
     let plan = plan_nodes_with(
         &retexted,
         &host,
@@ -2180,9 +2331,14 @@ fn component_definition_changes_are_planned() {
         .collect();
     assert_eq!(
         commands,
-        ["component.editProperty", "instance.setProperties"]
+        [
+            "component.editProperty",
+            "node.set",
+            "instance.setProperties"
+        ]
     );
-    assert_eq!(plan.steps[1].params["properties"], json!({"Text": "Press"}));
+    assert_eq!(plan.steps[1].params["characters"], "Press");
+    assert_eq!(plan.steps[2].params["properties"], json!({"Text": "Press"}));
 
     // Removing a property and its binding.
     let mut reduced = current.document.clone();
@@ -2362,10 +2518,42 @@ fn bound_variables_map_to_token_bindings_in_their_modes() {
 }
 
 #[test]
+fn inline_variable_modes_select_the_same_values_as_the_saved_document() {
+    let (mut snapshot, supplement, variables) = bound_fixture();
+    let context = NodeContext {
+        supplement: Some(&supplement),
+        variables: Some(&variables),
+    };
+    let expected = import_nodes_in(&snapshot, &NodeCorrespondence::default(), context).unwrap();
+    let dark = snapshot
+        .roots
+        .iter()
+        .position(|node| node["name"] == "Dark")
+        .unwrap();
+    let host = snapshot.roots[dark]["id"].to_string();
+    snapshot.roots[dark]["variableModes"] = json!(supplement.modes[&host]);
+    let read = import_nodes_in(
+        &snapshot,
+        &NodeCorrespondence::default(),
+        NodeContext {
+            supplement: None,
+            ..context
+        },
+    )
+    .unwrap();
+    assert_eq!(read.document, expected.document);
+    snapshot.roots[dark]["variableModes"] = json!({});
+    let result = import_nodes_in(&snapshot, &NodeCorrespondence::default(), context);
+    assert!(
+        matches!(result, Err(AdapterError::InvalidSnapshot(reason)) if reason.contains("variableModes"))
+    );
+}
+
+#[test]
 fn bindings_that_disagree_with_the_host_are_kept_as_extensions() {
     use nuif_core::BoundProperty;
     let (snapshot, _, variables) = bound_fixture();
-    // Without the saved file NUIF cannot see the Dark mode.
+    // Neither this snapshot nor the context supplies the Dark mode.
     let imported = import_nodes_in(
         &snapshot,
         &NodeCorrespondence::default(),

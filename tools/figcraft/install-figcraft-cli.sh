@@ -35,8 +35,13 @@ if [ "$observed" != "$expected" ]; then
   rm -f "$archive"
   exit 1
 fi
-if [ ! -x "$directory/$binary" ]; then
-  unzip -q -o "$archive" -d "$directory"
+# Refresh the executable and its adjacent runtime files from the verified
+# archive even when the previous extraction is still executable.
+unzip -q -o "$archive" -d "$directory"
+reported=$("$directory/$binary" --version)
+if [ "$reported" != "figcraft-cli $version" ]; then
+  echo "expected figcraft-cli $version, got $reported" >&2
+  exit 1
 fi
-"$directory/$binary" --version >&2
+printf '%s\n' "$reported" >&2
 printf '%s\n' "$PWD/$directory/$binary"

@@ -3438,7 +3438,7 @@ fn gate_css_tokens() -> Result<(), String> {
     cargo(&["test", "--locked", "-p", "nuif-css-tokens"])
 }
 
-/// Runs the pure `nuif-figcraft-variables-0` tests. The native-host trial
+/// Runs the variable and layer adapter tests. The native-host trial
 /// runs only when `NUIF_FIGCRAFT_CLI` names a `figcraft-cli` binary; it writes
 /// its files and report under `target/figcraft-variables-trial/`.
 fn gate_figcraft() -> Result<(), String> {

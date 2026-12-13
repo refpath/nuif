@@ -991,7 +991,16 @@ fn group_overrides(
             value,
         });
     };
-    let (mut text_done, mut layout_done) = (false, false);
+    if groups
+        .iter()
+        .any(|group| matches!(*group, "resizing" | "size"))
+        && ["minWidth", "maxWidth", "minHeight", "maxHeight"]
+            .iter()
+            .any(|key| node.get(key).is_some_and(|value| !value.is_null()))
+    {
+        return Err("instance size limits are outside the profile".to_owned());
+    }
+    let (mut text_done, mut layout_done, mut size_done) = (false, false, false);
     for group in groups {
         match group {
             "characters" | "textStyle" | "fills" if is_text => {
@@ -1024,14 +1033,18 @@ fn group_overrides(
                     layout_done = true;
                 }
             }
-            "size" if !root => {
+            "size" | "resizing" if !root => {
+                if size_done {
+                    continue;
+                }
+                size_done = true;
                 let width = sizing(node, "horizontal", "width").ok_or("width is unknown")?;
                 let height = sizing(node, "vertical", "height").ok_or("height is unknown")?;
                 push(OverrideValue::Width(width));
                 push(OverrideValue::Height(height));
             }
             // The instance's own placement and name are authored on it.
-            "size" | "position" | "name" if root => {}
+            "size" | "resizing" | "position" | "name" if root => {}
             // A nested instance's component and property values are read
             // from its main component and properties.
             "props" | "component" if node_type(node) == "INSTANCE" && !root => {}
@@ -1559,6 +1572,8 @@ const TEXT_KEYS: &[&str] = &[
     "characters",
     "fontFamily",
     "fontStyle",
+    "fontWeight",
+    "wordBreak",
     "fontSize",
     "lineHeight",
     "letterSpacing",
@@ -1578,6 +1593,8 @@ const TEXT_KEYS: &[&str] = &[
     "absolute",
     "overrides",
     "boundVariables",
+    "propertyReferences",
+    "variableModes",
     "styles",
     "textStyleRanges",
 ];
@@ -1630,8 +1647,8 @@ fn number_or_text(value: &Value) -> Option<f64> {
         .filter(|number: &f64| number.is_finite())
 }
 
-/// Text properties `node.get` does not report, so an imported text cannot
-/// show them and a plan cannot verify them.
+/// Text properties assumed to have their defaults when absent. Snapshots
+/// with explicit non-default settings remain opaque.
 pub const UNOBSERVED_TEXT_PROPERTIES: &str =
     "vertical alignment, letter case, paragraph spacing and indent, and OpenType features";
 
@@ -1639,6 +1656,35 @@ fn percent(text: &str) -> Option<f64> {
     text.strip_suffix('%')
         .and_then(|number| number.trim().parse::<f64>().ok())
         .filter(|number| number.is_finite())
+}
+
+/// In an unvaried face, `FigCraft` derives the reported weight from the style.
+/// A font axis is a distinct setting, so `fontVariations` stays outside `TEXT_KEYS`.
+fn style_weight(name: &str) -> u16 {
+    let name = name.to_ascii_lowercase().replace([' ', '-'], "");
+    let digits = name
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or_default();
+    if let Ok(number @ 1..=1000) = digits.parse() {
+        return number;
+    }
+    for (weight, descriptors) in [
+        (100, &["thin", "hairline"][..]),
+        (200, &["extralight", "ultralight"]),
+        (300, &["light"]),
+        (500, &["medium"]),
+        (600, &["semibold", "demibold"]),
+        (800, &["extrabold", "ultrabold"]),
+        (900, &["black"]),
+        (700, &["bold"]),
+        (900, &["heavy"]),
+    ] {
+        if descriptors.iter().any(|word| name.contains(word)) {
+            return weight;
+        }
+    }
+    400
 }
 
 /// Maps a plain single-style text layer (RFC 0017) or explains why not.
@@ -1664,15 +1710,22 @@ fn plain_text(node: &Value) -> Result<(TextContent, FontFaceName), String> {
         .get("fontFamily")
         .and_then(Value::as_str)
         .ok_or("font family is missing")?;
+    let name = object
+        .get("fontStyle")
+        .and_then(Value::as_str)
+        .ok_or("font style is missing")?;
+    if object
+        .get("fontWeight")
+        .is_some_and(|weight| weight != style_weight(name))
+    {
+        return Err("font weight disagrees with the linked face".to_owned());
+    }
+    if object.get("wordBreak").is_some_and(|mode| mode != "normal") {
+        return Err("non-default word breaking is outside the profile".to_owned());
+    }
     let face = FontFaceName {
         family: family.to_owned(),
-        style: Some(
-            object
-                .get("fontStyle")
-                .and_then(Value::as_str)
-                .ok_or("font style is missing")?
-                .to_owned(),
-        ),
+        style: Some(name.to_owned()),
         weight: None,
         slant: None,
         postscript_name: None,
@@ -1847,9 +1900,7 @@ fn text_params(
         ));
     }
     if style.vertical_align != TextVerticalAlign::Top {
-        return Err(unsupported(&format!(
-            "vertical text alignment cannot be verified because node.get does not report {UNOBSERVED_TEXT_PROPERTIES}"
-        )));
+        return Err(unsupported("only top vertical text alignment is supported"));
     }
     let line_height = match (text.line_height, style.line_height_rule) {
         (Some(value), None) => json!(value),
@@ -2091,7 +2142,7 @@ pub struct NodeContext<'a> {
 pub const BINDINGS_NAMESPACE: &str = "org.figcraft.bindings";
 
 /// [`import_nodes`] with component bindings and instance sources from a
-/// saved file, which `node.get` does not report.
+/// saved file. Explicit snapshot and saved bindings must agree.
 ///
 /// # Errors
 ///
@@ -2142,6 +2193,55 @@ pub fn import_nodes_in(
             }
         }
     }
+}
+
+/// `FigCraft` 0.20 includes these maps on the layers themselves. A partial
+/// snapshot may omit either map. Two different observations of the same
+/// map cannot describe one revision of the design.
+fn layer_metadata(
+    layers: &[Walked<'_>],
+    saved: Option<&SavedSupplement>,
+) -> Result<SavedSupplement, AdapterError> {
+    let mut metadata = SavedSupplement::default();
+    for layer in layers {
+        for (key, table, prior) in [
+            (
+                "propertyReferences",
+                &mut metadata.bindings,
+                saved.and_then(|data| data.bindings.get(&layer.id)),
+            ),
+            (
+                "variableModes",
+                &mut metadata.modes,
+                saved.and_then(|data| data.modes.get(&layer.id)),
+            ),
+        ] {
+            let fields = if let Some(raw) = layer.node.get(key) {
+                let observed: BTreeMap<String, String> = serde_json::from_value(raw.clone())
+                    .map_err(|_| {
+                        AdapterError::InvalidSnapshot(format!(
+                            "layer {} has invalid {key}",
+                            layer.id
+                        ))
+                    })?;
+                if prior.is_some_and(|fields| fields != &observed) {
+                    return Err(AdapterError::InvalidSnapshot(format!(
+                        "layer {} {key} disagrees with the saved file",
+                        layer.id
+                    )));
+                }
+                observed
+            } else if let Some(prior) = prior {
+                prior.clone()
+            } else {
+                continue;
+            };
+            if !fields.is_empty() {
+                table.insert(layer.id.clone(), fields);
+            }
+        }
+    }
+    Ok(metadata)
 }
 
 /// One import with `opaque` components and instances kept opaque; the inner
@@ -2463,7 +2563,7 @@ fn import_attempt(
                     pointer: pointer("text"),
                     status: Fidelity::Approximated {
                         reason: format!(
-                            "node.get does not report {UNOBSERVED_TEXT_PROPERTIES}; their defaults are assumed and plans never write them"
+                            "the snapshot omits {UNOBSERVED_TEXT_PROPERTIES}. The adapter assumes their defaults and never writes them"
                         ),
                     },
                 });
@@ -2518,67 +2618,68 @@ fn import_attempt(
         document.entities.insert(id, entity);
     }
     let host_pointer = |host: &str, property: &str| format!("/host/nodes/{host}/{property}");
-    // Component bindings, from the saved file (RFC 0018).
+    // Component bindings (RFC 0018).
+    let metadata = layer_metadata(&walked, supplement)?;
+    let mut observed_bindings = BTreeSet::new();
     let parents: BTreeMap<&str, &str> = walked
         .iter()
         .filter_map(|item| Some((item.id.as_str(), item.parent.as_deref()?)))
         .collect();
-    if let Some(supplement) = supplement {
-        for (host, fields) in &supplement.bindings {
-            let Some(&entity_id) = ids.get(host) else {
-                continue;
-            };
-            let mut ancestor = parents.get(host.as_str()).copied();
-            let mut definition = None;
-            while let Some(candidate) = ancestor {
-                if let Some(entity) = ids.get(candidate).and_then(|id| document.entities.get(id))
-                    && entity.kind == EntityKind::Component
-                {
-                    definition.clone_from(&entity.authored.component);
-                    break;
-                }
-                ancestor = parents.get(candidate).copied();
+    for (host, fields) in &metadata.bindings {
+        let Some(&entity_id) = ids.get(host) else {
+            continue;
+        };
+        let mut ancestor = parents.get(host.as_str()).copied();
+        let mut definition = None;
+        while let Some(candidate) = ancestor {
+            if let Some(entity) = ids.get(candidate).and_then(|id| document.entities.get(id))
+                && entity.kind == EntityKind::Component
+            {
+                observed_bindings.extend(fields.values().map(|name| (entity.id, name.clone())));
+                definition.clone_from(&entity.authored.component);
+                break;
             }
-            let Some(entity) = document.entities.get_mut(&entity_id) else {
-                continue;
-            };
-            for (field, name) in fields {
-                let parameter = definition.as_ref().and_then(|definition| {
-                    definition
-                        .parameters
-                        .iter()
-                        .find(|parameter| &parameter.name == name)
+            ancestor = parents.get(candidate).copied();
+        }
+        let Some(entity) = document.entities.get_mut(&entity_id) else {
+            continue;
+        };
+        for (field, name) in fields {
+            let parameter = definition.as_ref().and_then(|definition| {
+                definition
+                    .parameters
+                    .iter()
+                    .find(|parameter| &parameter.name == name)
+            });
+            let bound = binding_field(field).filter(|field| {
+                parameter.is_some_and(|parameter| match field {
+                    BindingField::Visible => {
+                        matches!(parameter.kind, ParameterKind::Boolean { .. })
+                    }
+                    BindingField::TextContent => {
+                        matches!(parameter.kind, ParameterKind::Text { .. })
+                            && entity.authored.text.is_some()
+                    }
+                    BindingField::Component => {
+                        matches!(parameter.kind, ParameterKind::Component { .. })
+                            && matches!(entity.kind, EntityKind::Instance { .. })
+                    }
+                    BindingField::Slot => {
+                        matches!(parameter.kind, ParameterKind::Slot { .. })
+                            && entity.authored.bindings.get(&BindingField::Slot) == Some(name)
+                    }
+                })
+            });
+            if let Some(bound) = bound {
+                entity.authored.bindings.insert(bound, name.clone());
+            } else {
+                fidelity.push(FidelityEntry {
+                    target: CorrespondenceTarget::Entity { id: entity_id },
+                    pointer: host_pointer(host, "bindings"),
+                    status: Fidelity::Unsupported {
+                        reason: format!("binding of {field} to {name} is outside the profile"),
+                    },
                 });
-                let bound = binding_field(field).filter(|field| {
-                    parameter.is_some_and(|parameter| match field {
-                        BindingField::Visible => {
-                            matches!(parameter.kind, ParameterKind::Boolean { .. })
-                        }
-                        BindingField::TextContent => {
-                            matches!(parameter.kind, ParameterKind::Text { .. })
-                                && entity.authored.text.is_some()
-                        }
-                        BindingField::Component => {
-                            matches!(parameter.kind, ParameterKind::Component { .. })
-                                && matches!(entity.kind, EntityKind::Instance { .. })
-                        }
-                        BindingField::Slot => {
-                            matches!(parameter.kind, ParameterKind::Slot { .. })
-                                && entity.authored.bindings.get(&BindingField::Slot) == Some(name)
-                        }
-                    })
-                });
-                if let Some(bound) = bound {
-                    entity.authored.bindings.insert(bound, name.clone());
-                } else {
-                    fidelity.push(FidelityEntry {
-                        target: CorrespondenceTarget::Entity { id: entity_id },
-                        pointer: host_pointer(host, "bindings"),
-                        status: Fidelity::Unsupported {
-                            reason: format!("binding of {field} to {name} is outside the profile"),
-                        },
-                    });
-                }
             }
         }
     }
@@ -2764,13 +2865,17 @@ fn import_attempt(
                     .authored
                     .component
                     .as_ref()
-                    .is_some_and(|definition| !definition.parameters.is_empty())
+                    .is_some_and(|definition| {
+                        definition.parameters.iter().any(|parameter| {
+                            !observed_bindings.contains(&(id, parameter.name.clone()))
+                        })
+                    })
             }) {
                 fidelity.push(FidelityEntry {
                     target: CorrespondenceTarget::Entity { id },
                     pointer: host_pointer(&item.id, "componentPropertyDefinitions"),
                     status: Fidelity::Approximated {
-                        reason: "node.get does not report which layers component properties drive; pass the saved file to read the bindings".to_owned(),
+                        reason: "the snapshot has no property references for one or more parameters. Pass the saved file to verify missing bindings".to_owned(),
                     },
                 });
             }
@@ -2836,33 +2941,41 @@ fn import_attempt(
         document
             .token_collections
             .clone_from(&variables.tokens.token_collections);
-        if let Some(supplement) = supplement {
-            for (host, modes) in &supplement.modes {
-                let Some(&entity) = ids.get(host) else {
-                    continue;
-                };
-                for (collection, mode) in modes {
-                    match (
-                        variables.correspondence.collections.get(collection),
-                        variables.correspondence.modes.get(mode),
-                    ) {
-                        (Some(collection), Some(mode)) => {
-                            document
-                                .token_mode_selections
-                                .entry(entity)
-                                .or_default()
-                                .insert(*collection, *mode);
-                        }
-                        _ => fidelity.push(FidelityEntry {
-                            target: CorrespondenceTarget::Entity { id: entity },
-                            pointer: host_pointer(host, "variableModes"),
-                            status: Fidelity::Unsupported {
-                                reason: "a variable mode of an unmapped collection".to_owned(),
-                            },
-                        }),
+        for (host, modes) in &metadata.modes {
+            let Some(&entity) = ids.get(host) else {
+                continue;
+            };
+            for (collection, mode) in modes {
+                match (
+                    variables.correspondence.collections.get(collection),
+                    variables.correspondence.modes.get(mode),
+                ) {
+                    (Some(collection), Some(mode)) => {
+                        document
+                            .token_mode_selections
+                            .entry(entity)
+                            .or_default()
+                            .insert(*collection, *mode);
                     }
+                    _ => fidelity.push(FidelityEntry {
+                        target: CorrespondenceTarget::Entity { id: entity },
+                        pointer: host_pointer(host, "variableModes"),
+                        status: Fidelity::Unsupported {
+                            reason: "a variable mode of an unmapped collection".to_owned(),
+                        },
+                    }),
                 }
             }
+        }
+    } else {
+        for host in metadata.modes.keys() {
+            fidelity.push(FidelityEntry {
+                target: CorrespondenceTarget::Entity { id: ids[host] },
+                pointer: host_pointer(host, "variableModes"),
+                status: Fidelity::Unsupported {
+                    reason: "explicit modes need the matching variable collections".to_owned(),
+                },
+            });
         }
     }
     for item in &walked {
@@ -3623,6 +3736,71 @@ fn definition_steps(
     Ok(steps)
 }
 
+fn shows_default(entity: &Entity, field: BindingField, default: &ParameterValue) -> bool {
+    match (field, default) {
+        (BindingField::Visible, ParameterValue::Boolean(value)) => {
+            entity.authored.visual.visible == *value
+        }
+        (BindingField::TextContent, ParameterValue::Text(value)) => entity
+            .authored
+            .text
+            .as_ref()
+            .is_some_and(|text| &text.content == value),
+        (BindingField::Component, ParameterValue::Component(value)) => {
+            matches!(entity.kind, EntityKind::Instance { component } if component == *value)
+        }
+        _ => false,
+    }
+}
+
+/// Editing a property default also updates each bound layer on the main
+/// component, even if a later command unbinds that layer. Check the original
+/// bindings before emitting the definition edit.
+fn check_bound_defaults(
+    current: &Document,
+    target: &Document,
+    component: &Entity,
+    before: &ComponentDefinition,
+    after: &ComponentDefinition,
+) -> Result<(), AdapterError> {
+    let changes: BTreeMap<_, _> = after
+        .parameters
+        .iter()
+        .filter_map(|property| {
+            let old = before
+                .parameters
+                .iter()
+                .find(|old| old.name == property.name)?;
+            (old.kind != property.kind)
+                .then(|| (property.name.as_str(), property.kind.default_value()))
+        })
+        .collect();
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut pending = component.children.clone();
+    while let Some(id) = pending.pop() {
+        let layer = current
+            .entities
+            .get(&id)
+            .ok_or(AdapterError::PlanMismatch)?;
+        pending.extend(&layer.children);
+        for (field, name) in &layer.authored.bindings {
+            if let Some(value) = changes.get(name.as_str())
+                && !target
+                    .entities
+                    .get(&id)
+                    .is_some_and(|entity| shows_default(entity, *field, value))
+            {
+                return Err(AdapterError::UnsupportedDocument(format!(
+                    "/entities/{id}: the bound layer must show the new default for {name}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `component.bindProperty` steps for one layer's binding changes, recorded
 /// in the planned supplement. `FigCraft` applies a property's default to a
 /// layer bound to it, so a new binding must already show that default.
@@ -3676,21 +3854,7 @@ fn binding_steps(
             })
             .map(|parameter| parameter.kind.default_value())
             .ok_or_else(|| unsupported("a binding names no parameter of its component"))?;
-        let shows_default = match (field, &default) {
-            (BindingField::Visible, ParameterValue::Boolean(value)) => {
-                entity.authored.visual.visible == *value
-            }
-            (BindingField::TextContent, ParameterValue::Text(value)) => entity
-                .authored
-                .text
-                .as_ref()
-                .is_some_and(|text| &text.content == value),
-            (BindingField::Component, ParameterValue::Component(value)) => {
-                matches!(entity.kind, EntityKind::Instance { component } if component == *value)
-            }
-            _ => false,
-        };
-        if !shows_default {
+        if !shows_default(entity, *field, &default) {
             return Err(unsupported(
                 "FigCraft sets a bound layer to the property default, which this layer does not show",
             ));
@@ -4146,6 +4310,7 @@ pub fn plan_nodes_in(
                     "/entities/{id}: adding or removing a component definition is outside {NODES_PROFILE_NAME}"
                 )));
             };
+            check_bound_defaults(&current.document, document, existing, before, after)?;
             steps.extend(definition_steps(
                 before,
                 after,
@@ -4616,6 +4781,12 @@ fn apply_props(node: &mut Value, params: &Map<String, Value>) {
             "strokeSides" if value.is_null() => {
                 object.remove("strokeSides");
             }
+            "fontStyle" if object.contains_key("fontWeight") => {
+                if let Some(style) = value.as_str() {
+                    object.insert("fontWeight".to_owned(), json!(style_weight(style)));
+                }
+                object.insert(key.clone(), value.clone());
+            }
             "name" | "width" | "height" | "x" | "y" | "visible" | "opacity" | "cornerRadius"
             | "strokeWeight" | "strokeAlign" | "clip" | "rotation" | "fontFamily" | "fontStyle"
             | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign" | "strokeSides" => {
@@ -4720,7 +4891,8 @@ fn override_groups(key: &str, root: bool) -> &'static [&'static str] {
         "characters" => &["characters"],
         "fontFamily" | "fontStyle" | "fontSize" | "lineHeight" | "letterSpacing" | "textAlign"
         | "textAutoResize" => &["textStyle"],
-        "width" | "height" | "sizingH" | "sizingV" if !root => &["size"],
+        "width" | "height" if !root => &["size"],
+        "sizingH" | "sizingV" if !root => &["resizing"],
         _ => &[],
     }
 }
@@ -4797,11 +4969,14 @@ fn reset_override(roots: &mut [Value], id: &str, group: &str) -> Option<()> {
         "opacity" => &["opacity"],
         "corners" => &["cornerRadius"],
         "strokes" => &["strokes", "strokeWeight", "strokeAlign", "strokeSides"],
-        "size" => &["width", "height", "sizing"],
+        "size" => &["width", "height"],
+        "resizing" => &["sizing"],
         "characters" => &["characters"],
         "textStyle" => &[
             "fontFamily",
             "fontStyle",
+            "fontWeight",
+            "wordBreak",
             "fontSize",
             "lineHeight",
             "letterSpacing",
@@ -5149,7 +5324,7 @@ fn override_steps(
                 if !sizes.insert(item.path.clone()) {
                     continue;
                 }
-                &["size"]
+                &["size", "resizing"]
             }
             OverrideValue::Layout(_) => &["padding", "gap", "alignment"],
             OverrideValue::Text(_) => &["characters", "textStyle", "fills"],
@@ -5513,7 +5688,37 @@ fn simulate(
                     .ok_or_else(|| fail(index))?;
             }
             // Plans bind only layers that already show the default.
-            "component.bindProperty" => {}
+            "component.bindProperty" => {
+                let id = params
+                    .get("layer")
+                    .and_then(|id| reference_id(id, &names))
+                    .ok_or_else(|| fail(index))?;
+                let field = params
+                    .get("field")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                let property = params
+                    .get("property")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail(index))?;
+                let path = find_path(&roots, &id).ok_or_else(|| fail(index))?;
+                let layer = node_at(&mut roots, &path)
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| fail(index))?;
+                let references = layer
+                    .entry("propertyReferences")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or_else(|| fail(index))?;
+                if property.is_empty() {
+                    references.remove(field);
+                    if references.is_empty() {
+                        layer.remove("propertyReferences");
+                    }
+                } else {
+                    references.insert(field.to_owned(), json!(property));
+                }
+            }
             "component.resetOverride" => {
                 let id = params
                     .get("id")

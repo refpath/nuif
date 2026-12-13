@@ -1,10 +1,9 @@
-//! Bindings and instance sources read from a saved `.figcraft` file.
+//! Binding, mode and instance metadata from a saved `.figcraft` file.
 //!
-//! `node.get` does not report which layer a component property drives nor
-//! which main-component layer an instance child copies. The saved file, a
-//! zip whose `document.json` has `format: "figcraft"` and `version: 1`,
-//! records both (`prop_refs`, `source`). This reader extracts only those two
-//! fields, within fixed bounds, and refuses other formats and versions.
+//! `FigCraft` 0.20 reports bindings and explicit modes in `node.get`. The saved
+//! file also identifies the main layer each instance child copies. This
+//! reader bounds the archive and `document.json`, checks the format and
+//! version and extracts `prop_refs`, `var_modes` and `source` by layer id.
 
 use crate::AdapterError;
 use serde_json::Value;
@@ -18,7 +17,7 @@ pub const MAX_SAVED_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// The one saved-document version this reader understands.
 pub const SAVED_DOCUMENT_VERSION: u64 = 1;
 
-/// Facts from a saved file that `node.get` does not report, keyed by layer id:
+/// Facts from a saved file keyed by layer id:
 /// component bindings, instance sources and explicit variable modes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedSupplement {
@@ -28,7 +27,7 @@ pub struct SavedSupplement {
     /// Instance child layer id to the main-component layer it copies.
     pub sources: BTreeMap<String, String>,
     /// Layer id to its explicit variable modes (`var_modes`): collection id
-    /// to mode id. `node.get` does not report them.
+    /// to mode id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modes: BTreeMap<String, BTreeMap<String, String>>,
 }

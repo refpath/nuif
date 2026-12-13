@@ -1,4 +1,4 @@
-//! Native-host trial for `nuif-figcraft-variables-0`.
+//! Native-host trial for `nuif-figcraft-variables-0` and `nuif-figcraft-nodes-0`.
 //!
 //! Usage: `figcraft-variables-trial <figcraft-cli> <work-dir>`
 //!
@@ -11,6 +11,10 @@
 //! 4. link: an existing designer file (other names, `codeSyntax.WEB`, a missing
 //!    mode and an unrelated collection) is linked, updated and re-read while
 //!    unmanaged data stays untouched.
+//!
+//! The layer scenarios also exercise stack geometry, components, variant
+//! sets, slots, swaps, variable bindings and styles. An existing trial file
+//! is rewritten only when the scenario applies an edit to that same file.
 //!
 //! All files stay in `<work-dir>`; the report is written to
 //! `<work-dir>/figcraft-variables-trial-report.json`.
@@ -85,6 +89,35 @@ fn command(name: &str, params: Value) -> CommandStep {
 }
 
 impl Host {
+    fn invocation(
+        &self,
+        script: &Path,
+        steps: &[CommandStep],
+        input: Option<&Path>,
+        output: &Path,
+    ) -> Command {
+        let mut process = Command::new(&self.cli);
+        process.arg("run").arg(script);
+        if let Some(input) = input {
+            process.arg("--in").arg(input);
+        }
+        process.arg("--automation-read-root").arg(&self.work);
+        let same_file = input == Some(output);
+        if same_file
+            && steps
+                .iter()
+                .all(|step| matches!(step.command.as_str(), "node.get" | "variable.list"))
+        {
+            return process;
+        }
+        process.arg("--out").arg(output).arg("--strict");
+        if same_file {
+            process.arg("--in-place");
+        }
+        process.arg("--automation-write-root").arg(&self.work);
+        process
+    }
+
     fn run(
         &self,
         name: &str,
@@ -95,25 +128,39 @@ impl Host {
         let script = self.work.join(name);
         let text = serde_json::to_string_pretty(steps).map_err(|error| error.to_string())?;
         std::fs::write(&script, text).map_err(|error| error.to_string())?;
-        let mut process = Command::new(&self.cli);
-        process.arg("run").arg(&script).arg("--out").arg(output);
-        if let Some(input) = input {
-            process.arg("--in").arg(input);
-        }
-        process.arg("--automation-write-root").arg(&self.work);
-        let result = process.output().map_err(|error| error.to_string())?;
+        let result = self
+            .invocation(&script, steps, input, output)
+            .output()
+            .map_err(|error| error.to_string())?;
         if !result.status.success() {
             return Err(format!(
                 "{name}: {}",
                 String::from_utf8_lossy(&result.stderr)
             ));
         }
-        let lines: Vec<Value> = String::from_utf8_lossy(&result.stdout)
+        Self::replies(name, steps, &result.stdout)
+    }
+
+    fn replies(name: &str, steps: &[CommandStep], bytes: &[u8]) -> Result<Vec<Value>, String> {
+        let lines: Vec<Value> = std::str::from_utf8(bytes)
+            .map_err(|error| format!("{name}: {error}"))?
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).map_err(|error| error.to_string()))
             .collect::<Result<_, _>>()?;
-        if lines.len() != steps.len() || lines.iter().any(|line| line["ok"] != json!(true)) {
-            return Err(format!("{name}: a step failed: {lines:?}"));
+        if lines.len() != steps.len() {
+            return Err(format!(
+                "{name}: expected {} replies, got {}",
+                steps.len(),
+                lines.len()
+            ));
+        }
+        for (index, (step, line)) in steps.iter().zip(&lines).enumerate() {
+            if line["ok"] != true || line["step"] != index || line["command"] != step.command {
+                return Err(format!(
+                    "{name}: invalid reply for step {index} ({})",
+                    step.command
+                ));
+            }
         }
         Ok(lines)
     }
@@ -187,6 +234,12 @@ fn trial(host: &Host) -> Result<Value, String> {
         .arg("--version")
         .output()
         .map_err(|e| error(&e))?;
+    if !version.status.success() {
+        return Err(format!(
+            "figcraft-cli --version: {}",
+            String::from_utf8_lossy(&version.stderr)
+        ));
+    }
     let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
     let options = HostOptions::default();
     let file = host.work.join("create.figcraft");
@@ -1212,6 +1265,13 @@ fn components(host: &Host) -> Result<Value, String> {
             }
         }
     }
+    // The main's bound text follows the default on the host as well.
+    let bound_label = redefined
+        .entities
+        .get_mut(&label)
+        .and_then(|entity| entity.authored.text.as_mut())
+        .ok_or("bound label")?;
+    "Press".clone_into(&mut bound_label.content);
     if let Some(entity) = redefined.entities.get_mut(&icon) {
         entity.authored.bindings.clear();
     }
@@ -1255,7 +1315,9 @@ fn components(host: &Host) -> Result<Value, String> {
         Some(&supplement),
     )
     .map_err(|e| error(&e))?;
-    let definition_ok = definition_import.document == redefined && definition_noop.steps.is_empty();
+    let definition_ok = definition_import.document == redefined
+        && definition_noop.steps.is_empty()
+        && mismatched(&definition_import.report) == 0;
 
     Ok(json!({
         "definition_steps": definition_plan.steps.len(),
@@ -2000,4 +2062,91 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, command, json};
+    use std::path::Path;
+
+    #[test]
+    fn only_a_same_file_edit_uses_in_place() {
+        let host = Host {
+            cli: "figcraft-cli".into(),
+            work: "work".into(),
+        };
+        let file = Path::new("work/input.figcraft");
+        let copy = Path::new("work/copy.figcraft");
+        for (input, output, edit, writes, in_place) in [
+            (None, file, true, true, false),
+            (Some(file), file, false, false, false),
+            (Some(file), copy, true, true, false),
+            (Some(file), file, true, true, true),
+        ] {
+            let mut steps = vec![
+                command("variable.list", json!({})),
+                command("node.get", json!({"id": 2})),
+            ];
+            if edit {
+                steps.push(command("node.set", json!({"id":2,"name":"Heading"})));
+            }
+            let process = host.invocation(Path::new("work/run.json"), &steps, input, output);
+            let args = process.get_args().collect::<Vec<_>>();
+            let has = |flag: &str| args.iter().any(|arg| *arg == flag);
+            assert_eq!(has("--in"), input.is_some());
+            assert!(has("--automation-read-root"));
+            assert_eq!(has("--out"), writes);
+            assert_eq!(has("--strict"), writes);
+            assert_eq!(has("--automation-write-root"), writes);
+            assert_eq!(has("--in-place"), in_place);
+        }
+    }
+
+    #[test]
+    fn readback_requires_one_successful_reply_for_each_command_in_order() {
+        let steps = [
+            command("node.get", json!({})),
+            command("variable.list", json!({})),
+        ];
+        let first = json!({"step":0,"ok":true,"command":"node.get","result":{}});
+        let last = json!({"step":1,"ok":true,"command":"variable.list","result":{}});
+        let parse = |text: &str| Host::replies("read.json", &steps, text.as_bytes());
+        assert_eq!(
+            parse(&format!(
+                "{first}
+{last}"
+            ))
+            .unwrap()
+            .len(),
+            2
+        );
+        for bad in [
+            first.to_string(),
+            format!(
+                "{last}
+{first}"
+            ),
+            format!(
+                "{first}
+{last}
+{last}"
+            ),
+            format!(
+                "{first}
+{}",
+                json!({"step":1,"ok":false,"command":"variable.list"})
+            ),
+            format!(
+                "{first}
+{}",
+                json!({"step":1,"ok":true,"command":"node.get"})
+            ),
+            format!(
+                "{first}
+invalid"
+            ),
+        ] {
+            assert!(parse(&bad).is_err());
+        }
+    }
 }

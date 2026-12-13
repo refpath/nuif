@@ -22,7 +22,7 @@ use thiserror::Error;
 
 pub const PROFILE_NAME: &str = "nuif-figcraft-variables-0";
 pub const HOST_APPLICATION: &str = "FigCraft";
-pub const TESTED_HOST_VERSION: &str = "figcraft-cli 0.18.1";
+pub const TESTED_HOST_VERSION: &str = "figcraft-cli 0.20.0";
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_COLLECTIONS: usize = 256;
 pub const MAX_MODES: usize = 64;
