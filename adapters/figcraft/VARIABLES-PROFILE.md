@@ -2,7 +2,7 @@
 
 Status: experimental executable profile in `crates/nuif-figcraft`, checked by
 `cargo xtask gate-figcraft`. Directions: import (snapshot to NUIF) and export
-(NUIF to a command plan). Tested host: `figcraft-cli 0.18.1`. It maps FigCraft
+(NUIF to a command plan). Tested host: `figcraft-cli 0.20.0`. It maps FigCraft
 variables onto RFC 0015 token collections and needs no FigCraft source change.
 
 ## Host surfaces
@@ -100,12 +100,19 @@ nuif figcraft link --document tokens.nuif.json --snapshot list.json \
   --correspondence-out c.json [--report r.json]
 nuif figcraft plan --document tokens.nuif.json --snapshot list.json \
   --script script.json --plan plan.json [--correspondence c.json] [--options o.json]
-figcraft-cli run script.json --in design.figcraft --out design.figcraft > run.jsonl
+figcraft-cli run script.json --in design.figcraft --out reviewed.figcraft --strict > run.jsonl
+printf '%s\n' '[{"command":"variable.list","params":{}}]' > list-step.json
+figcraft-cli run list-step.json --in reviewed.figcraft > list-after.json
 nuif figcraft bind --plan plan.json --results run.jsonl --after list-after.json \
   --correspondence-out c.json
 nuif figcraft remap --correspondence c.json --remapped remapped.json \
   --correspondence-out c2.json
 ```
+
+Use a fresh destination for the reviewed copy. FigCraft 0.20 requires
+`--in-place` when deliberately saving back to the same input. The native
+trial uses that flag only for changes to its own working files. Inspection
+runs omit both `--out` and `--strict`.
 
 A snapshot file may be the `variable.list` result object or a
 `figcraft-cli run` output line whose `result` is one.
@@ -131,7 +138,7 @@ duplicate host ids and variables naming missing collections are refused.
   CSS with id remapping; and linking an existing designer file (other names,
   a missing mode, unmanaged collections) with an empty follow-up plan.
   `gate-figcraft` runs it when `NUIF_FIGCRAFT_CLI` is set. Local runs with
-  `figcraft-cli 0.18.1` on macOS passed on 2026-11-20. CI runs it on
+  `figcraft-cli 0.20.0` on macOS passed on 2026-12-14. CI runs it on
   `macos-15` with the release pinned and SHA-256-verified by
   `tools/figcraft/install-figcraft-cli.sh` against
   `tools/figcraft/figcraft-cli.lock.json`; no hosted run has been retained yet.

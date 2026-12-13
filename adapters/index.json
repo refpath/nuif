@@ -41,8 +41,8 @@
           "gate": "gate-figcraft"
         }
       ],
-      "next_profile": "visual-property, text-font and component RFCs to replace opaque layers with neutral semantics",
-      "boundary": "Variables only: values and aliases over ordered modes, collection and mode changes, linking, unmanaged retention, opt-in deletion and resolved-value plans. Colour calculations, descriptions, library and extended collections and every layer property are outside the profile. Native evidence is local figcraft-cli 0.18.1 trials; the CI job has no retained hosted run yet."
+      "next_profile": "Rich text, arbitrary rotation and additional component edits",
+      "boundary": "Plans cover variable collections, aliases, modes, supported layer trees, plain text, component properties, instances and selected bindings. Unsupported layers stay opaque. Local figcraft-cli 0.20.0 trials cover both profiles. No hosted CI run has been retained."
     },
     {
       "id": "html-css",

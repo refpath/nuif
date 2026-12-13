@@ -3,7 +3,7 @@
 Status: experimental executable profile in `crates/nuif-figcraft` (`nodes`
 module), checked by `cargo xtask gate-figcraft`. Directions: import (layer
 snapshot to NUIF) and export (NUIF to a command plan). Tested host:
-`figcraft-cli 0.18.1`. It covers the subset of FigCraft layers that the
+`figcraft-cli 0.20.0`. It covers the subset of FigCraft layers that the
 profile-0 model represents and carries every other layer opaquely, so that
 re-imports refresh the same layers in place.
 
@@ -50,9 +50,12 @@ alignment and clearing per-side widths.
 A `TEXT` layer maps when it carries only `characters`, `fontFamily`,
 `fontStyle`, `fontSize`, `lineHeight`, `letterSpacing`, `textAlign`,
 `textAutoResize`, at most one plain solid fill and the common geometry,
-visibility and opacity keys. Any other key (styled runs, decoration, list
-settings, maximum lines, leading trim, variations, rotation, strokes, effects)
-keeps the layer opaque.
+visibility and opacity keys. FigCraft 0.20 reports `fontWeight` and
+`wordBreak`. A weight must agree with the value FigCraft derives from the
+face name. Only `normal` word breaking maps. The adapter reads component
+references, modes, bindings and named styles separately. Styled runs,
+decoration, list settings, maximum lines, leading trim, variations, rotation,
+strokes and effects keep the layer opaque.
 
 | FigCraft | NUIF text |
 |---|---|
@@ -64,11 +67,11 @@ keeps the layer opaque.
 | fill `#000000` / other / none | default colour / `color` / transparent `color` |
 | (always) | `leading: half_leading`, `line_height_snap: whole_pixel` |
 
-`node.get` does not report vertical alignment, letter case, paragraph spacing
-and indent, or OpenType features, and no other read command reports all of
-them. Imported text therefore records `approximated` at `text`: their defaults
-are assumed, and plans never write them, so the host keeps its values. Plans
-refuse a non-top vertical alignment because the result could not be verified.
+FigCraft 0.20 can report non-default vertical alignment, letter case,
+paragraph spacing and indent, and OpenType features. Such text stays opaque.
+When the snapshot omits those fields the adapter assumes their defaults and
+reports `approximated` at `text`. Plans never write those fields and refuse
+vertical alignment other than top.
 FigCraft adds `overrides: ["characters"]` to a text whose characters were
 edited, for instance swaps; that bookkeeping is ignored and never written.
 
@@ -87,21 +90,25 @@ instance-swap properties; its `componentPropertyDefinitions` become
 parameters and its layers its definition tree. An instance-swap property
 becomes a component parameter whose default (a host component id) must name
 a mapped component or a variant of a mapped set, which resolves to that
-set's component. `node.get` does not report which layer a property
-drives, so bindings are read from the saved file
-(`read_saved_supplement`, `--saved file.figcraft`): its `document.json`
-(`format: "figcraft"`, `version: 1`, bounded to 64 MiB) records `prop_refs`
-(`characters` → text content, `visible` → visibility, `mainComponent` → a
-nested instance's component). Without it the
-component is reported `approximated` at `componentPropertyDefinitions`.
+set's component. FigCraft 0.20 returns each layer's `propertyReferences`
+through `node.get`. The adapter also reads `prop_refs` in the saved file's
+`document.json` (`read_saved_supplement`, `--saved file.figcraft`, format
+`figcraft` version 1, bounded to 64 MiB). The fields `characters`, `visible`
+and `mainComponent` bind text, visibility and nested instances. Conflicting
+maps for one layer stop the import. When a parameter lacks a reference and
+no saved file was supplied, the adapter reports `approximated` at
+`componentPropertyDefinitions`.
 
 An `INSTANCE` of a mapped component becomes an `Instance`: its non-default
 `componentProperties` are parameter values; its `overrides` groups and those
 of its children (matched to the main component's layers by order and type)
 become overrides: `fills` (text colour for text), `characters` and
 `textStyle` (the whole text), `visible`, `opacity`, `corners`, `strokes`,
-`size` (children), and `padding`/`gap`/`alignment` (layout). Instance
-`position`, `size` and `name` are its own placement. Other groups, overrides
+`size` and `resizing` (one width and height pair per child), and
+`padding`/`gap`/`alignment` (layout). Instance `position`, `size`,
+`resizing` and `name` describe its own placement. Resetting a child size
+clears both dimension and resizing overrides. Size limits stay outside the
+profile. Other groups, overrides
 inside opaque layers, and children that do not match keep the instance
 opaque. A nested instance child maps its placement groups, and an explicit
 swap (`component` group) or explicit values (`props` group) as component and
@@ -148,13 +155,15 @@ supplement for verification. FigCraft gives instances a new property at its
 default, keeps their shown value when a default changes, and sets a bound
 layer to the property default; plans therefore re-set instance values whose
 effective value would change and refuse a binding whose layer does not show
-the default. They refuse variant and variant-property changes, creating
+the default. A default edit must also update the affected layers of the
+main component. Plans refuse inconsistent edits before writing. They also
+refuse variant and variant-property changes, creating
 components, bindings without the saved file, component swaps,
 overrides inside nested instances, rotation and clipping overrides,
 overrides on new instances, structure changes inside components and deleting
 components.
-Instance-swap values are written as host component ids. Slot properties are
-not mapped yet.
+Instance-swap values use host component ids. See [Structural variants and
+slots](#structural-variants-and-slots) for supported slot content.
 
 ## Named styles
 
@@ -179,8 +188,9 @@ token bindings (RFC 0019): `fill` (text colour on text), `stroke`,
 `strokeWeight`, `cornerRadius`, `visible`, `gap`, `paddingHorizontal`,
 `paddingVertical` and per-side paddings, `width`, `height`, and on text
 `fontSize`, `lineHeight`, `letterSpacing` and `characters`. Explicit variable
-modes, which `node.get` does not report, come from the saved file's
-`var_modes` and become mode selections. A binding NUIF cannot map (an
+modes come from `node.get` (`variableModes`) or the saved file (`var_modes`)
+and become mode selections. The maps must agree when both are supplied.
+Modes without a matching variable context are reported as unsupported. A binding NUIF cannot map (an
 unknown field, opacity, which FigCraft expresses in percent, an unmapped
 variable) or whose host value differs from its token's value in the layer's
 modes is kept in the `org.figcraft.bindings` extension; the latter is
@@ -227,7 +237,7 @@ NUIF's clockwise rotation and unrotated box position, and plans write the
 rotation and the rotated origin together. Reported `unsupported` and retained
 in the host: other angles, rotated children of auto layout (FigCraft lays out
 their rotated bounds, NUIF rotates after layout), rotated text and instances, corner smoothing, per-side, dashed, multiple or non-solid strokes,
-corner radii on ellipses, effects, blend modes, size limits, grid or wrapping auto layout, main-axis distribution, baseline
+corner radii on ellipses, effects, blend modes, size limits, grid auto layout, baseline
 alignment, absolute children of auto layout, and fills other than one plain
 solid paint. Plans refuse changes to opaque layers (including renames), kind
 changes, rotations other than right angles of fixed-size freeform layers,
@@ -265,8 +275,11 @@ nuif figcraft nodes-bind --plan plan.json --results run.jsonl --correspondence-o
   change, repair of a designer duplicate, a NUIF-side addition with
   reordering, and a text restyle (content, size, percent line height, percent
   letter spacing, centre alignment, colour) with a new wrapping caption, each
-  followed by an empty plan. Local runs with `figcraft-cli 0.18.1` on macOS
-  passed on 2026-11-20.
+  followed by an empty plan. The native trial passed locally with
+  `figcraft-cli 0.20.0` on macOS on 2026-12-14.
+- Tests check the derived weight and default word breaking on text, explicit
+  property references and modes against the saved document, conflicting
+  snapshots, size and resizing resets, and inconsistent default changes.
 - Style tests: a captured fully styled title maps with its style kept, a
   partly styled text stays opaque, a characters edit is planned and a size
   change is refused; the native trial edits a styled title's characters.

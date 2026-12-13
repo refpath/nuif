@@ -373,7 +373,7 @@ production threshold.
 ## Early falsifiers
 Stop/rethink if: semantic model requires pervasive vendor-specific exceptions; opaque extensions cannot survive common operations; source synchronization routinely requires whole-file regeneration; independent implementation cannot reproduce normative layout/visual behavior from the spec; deterministic packages do not reproduce across writers; reconstruction optimizes pixels by discarding semantics; or tuning cannot beat the untuned tool-assisted baseline fairly.
 
-## Phase 13 — FigCraft host adoption (active; variables profile locally executable)
+## Phase 13 — FigCraft host adoption (active, variables and layers locally executable)
 
 Proposed RFC 0014 resolves the spec 07 and spec 08 schema-version conflict:
 entity records with a newer version load as `Unknown`, other newer records are
@@ -389,10 +389,10 @@ snapshots, links existing files, and plans collection, mode and value changes
 as `figcraft-cli run` steps verified against a simulated host, including a
 resolved-value mode that keeps the host's alias structure. Both are exposed as
 `nuif css-tokens` and `nuif figcraft` commands. `cargo xtask gate-css-tokens`
-and `cargo xtask gate-figcraft` run in `cargo xtask all`; with
-`NUIF_FIGCRAFT_CLI` set, `gate-figcraft` also runs four native scenarios, and a
-macOS CI job installs a pinned, SHA-256-verified `figcraft-cli` release for
-them. Local native runs with `figcraft-cli 0.18.1` passed. A retained hosted CI
+and `cargo xtask gate-figcraft` run in `cargo xtask all`. With
+`NUIF_FIGCRAFT_CLI` set, `gate-figcraft` also runs the native variable and
+layer scenarios. The macOS CI job installs a pinned, SHA-256-verified
+`figcraft-cli` release. Local native runs with `figcraft-cli 0.20.0` passed. A retained hosted CI
 run and permission-cleared real token sheets remain open. The
 `nuif-figcraft-nodes-0` profile maps FigCraft frames, rectangles and ellipses
 with stack auto layout, sizing and one solid fill, carries other layers
@@ -408,9 +408,10 @@ parameters, variants as enum configurations over one definition tree,
 bindings, instance parameter values and overrides, and a bounded,
 deterministic expansion that layout and render use, as envelope version 5;
 the layer profile maps standalone components with boolean and text properties
-and their instances, reading bindings from the saved `.figcraft` file because
-`node.get` does not report them, and maps a component set whose variants
-correspond as one component with enum parameters. Native text, component and
+and their instances. It reads `propertyReferences` from layer snapshots
+and checks them against bindings in a supplied `.figcraft` file. It maps
+a component set whose variants correspond to one component with enum
+parameters. Native text, component and
 set scenarios passed, including planned instance overrides and instance
 swaps and property definitions, and right-angle rotations convert exactly.
 A read-only dry run on a production design-system file showed that variable

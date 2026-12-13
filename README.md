@@ -158,8 +158,10 @@ Most integrations are intentionally thin adaptations over one core.
 
 Executable adapter profiles currently cover declared subsets of HTML/CSS, SVG,
 DTCG tokens, Penpot packages, static React JSX, static Svelte, Figma Plugin API
-snapshots, and Canva Design Editing snapshots. These are not claims of complete
-host compatibility. The machine-audited inventory in
+snapshots, Canva Design Editing snapshots, and FigCraft
+[variables](adapters/figcraft/VARIABLES-PROFILE.md) and
+[layers](adapters/figcraft/NODES-PROFILE.md). Each profile describes its
+import and write limits. The machine-audited inventory in
 [`adapters/index.json`](adapters/index.json) separates executable, researched,
 and externally bounded targets.
 
