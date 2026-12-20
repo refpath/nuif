@@ -43,7 +43,7 @@ editing and review workflow. Agents select it automatically when relevant.
 A commit message is exactly one line: `<type>: <subject>` with `type` in `docs`,
 `research`, `spec`, `rfc`, `adr`, `feat`, `fix`, `test`, `refactor`, `perf`, `build`,
 `ci`, `chore`; imperative mood; lower-case first letter; no trailing period; at
-most 72 characters. No scope parentheses, breaking-change marker, emoji, ticket
+most 70 characters. No scope parentheses, breaking-change marker, emoji, ticket
 numbers, URLs, body, trailers or attribution of tools, models or assistants.
 The optional local hook (`.githooks/commit-msg`) is enabled with
 `git config core.hooksPath .githooks`; CI runs `tools/git/commit-lint.sh`.

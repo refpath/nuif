@@ -6,7 +6,7 @@
 set -eu
 
 TYPES='docs|research|spec|rfc|adr|feat|fix|test|refactor|perf|build|ci|chore'
-MAX=72
+MAX=70
 
 lint() {
   msg=$(printf '%s\n' "$1" | sed '/^#/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
@@ -19,8 +19,9 @@ lint() {
   if ! printf '%s' "$subject" | grep -Eq "^($TYPES): [a-z0-9].*[^.[:space:]]$"; then
     echo "commit-lint: subject must match '<type>: <lower-case imperative subject>' with type in {$TYPES}: '$subject'"; fail=1
   fi
-  if [ "${#subject}" -gt "$MAX" ]; then
-    echo "commit-lint: subject exceeds $MAX characters (${#subject}): '$subject'"; fail=1
+  length=$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m)
+  if [ "$length" -gt "$MAX" ]; then
+    echo "commit-lint: subject exceeds $MAX characters ($length): '$subject'"; fail=1
   fi
   if printf '%s\n' "$msg" | grep -Eiq 'co-authored-by|signed-off-by|generated with|claude|copilot|chatgpt|openai|anthropic|https?://'; then
     echo "commit-lint: trailers, tool attribution and URLs are prohibited: '$subject'"; fail=1
